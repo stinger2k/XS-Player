@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; connect-src *; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src * data: blob:;" />
+  <title>XStream Player</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Syne:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- ── Login ─────────────────────────────────────────────────────────────── -->
+<div id="login-screen" class="screen active">
+  <div class="login-wrap">
+    <div class="login-logo">X<span>S</span>tream</div>
+    <div class="login-sub">Xtream Codes · GPU Player</div>
+    <div id="profile-section">
+      <div class="profile-header">
+        <span class="profile-label">Profile</span>
+        <button id="btn-new-profile" class="btn-icon" title="Neues Profil">＋</button>
+      </div>
+      <div id="profile-list" class="profile-list"></div>
+    </div>
+    <div class="login-form">
+      <div id="form-profile-name-wrap" class="field" style="display:none">
+        <label>Profilname</label>
+        <input id="l-name" type="text" placeholder="z.B. Zuhause, Büro…" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="field">
+        <label>Server URL</label>
+        <input id="l-url" type="text" placeholder="http://server.de:8080" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="field">
+        <label>Benutzername</label>
+        <input id="l-user" type="text" placeholder="username" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="field">
+        <label>Passwort</label>
+        <input id="l-pass" type="password" placeholder="••••••••" />
+      </div>
+      <div class="form-actions">
+        <button id="btn-connect" class="btn-primary">Verbinden</button>
+        <button id="btn-save-profile" class="btn-secondary" style="display:none">Speichern</button>
+        <button id="btn-cancel-form" class="btn-ghost" style="display:none">Abbrechen</button>
+      </div>
+      <div id="login-error" class="error-msg"></div>
+    </div>
+  </div>
+  <div class="login-bg-grid"></div>
+</div>
+
+<!-- ── Player ─────────────────────────────────────────────────────────────── -->
+<div id="player-screen" class="screen">
+
+  <!-- mpv zeichnet hier — click-catcher fängt alle Mausevents ab -->
+  <div id="player-canvas">
+    <div id="mpv-click-catcher"></div>
+    <div id="player-overlay" class="player-overlay">
+      <div class="overlay-inner">
+        <div class="overlay-icon">▶</div>
+        <div class="overlay-title" id="overlay-title">Kanal wählen</div>
+        <div class="overlay-sub"   id="overlay-sub">Rechtsklick → Kanalliste öffnen</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- OSD oben -->
+  <div id="osd-top" class="osd-top">
+    <div class="osd-logo">X<span>S</span></div>
+    <div class="osd-channel" id="osd-channel">–</div>
+    <div class="osd-badges">
+      <span class="badge">NV12</span>
+      <span class="badge">AAC</span>
+      <span class="badge gpu" id="gpu-badge">HW · –</span>
+    </div>
+    <div class="osd-status">
+      <span class="status-dot" id="status-dot"></span>
+      <span id="status-text">Bereit</span>
+    </div>
+    <label class="osd-checkbox" title="Rechtsklick-Menü aktivieren">
+      <input type="checkbox" id="chk-ctx-menu" /><span>Menü</span>
+    </label>
+    <button id="btn-switch-profile" class="osd-btn" title="Profil wechseln">⇄</button>
+  </div>
+
+  <!-- Sidebar -->
+  <div id="sidebar" class="sidebar hidden">
+    <div class="sidebar-header">
+      <div class="nav-pills">
+        <button class="nav-pill active" data-view="live">Live</button>
+        <button class="nav-pill" data-view="vod">VOD</button>
+        <button class="nav-pill" data-view="series">Serien</button>
+        <button class="nav-pill" data-view="radio">Radio</button>
+      </div>
+      <button class="btn-icon" id="btn-close-sidebar" title="Schließen">✕</button>
+    </div>
+    <div class="search-bar">
+      <input id="search" type="text" placeholder="Suchen…" spellcheck="false" />
+    </div>
+    <!-- Kategorien als horizontale Filter-Tabs -->
+    <div class="cat-scroll" id="cat-list"></div>
+    <!-- Kanalliste -->
+    <div class="channel-scroll" id="ch-list"></div>
+  </div>
+
+  <!-- Tab-Leiste (immer sichtbar, Klick zieht Info-Panel auf) -->
+  <div id="panel-tab-bar" class="panel-tab-bar hidden">
+    <div class="panel-tabs">
+      <button class="ptab active" data-panel="now-next">EPG</button>
+      <button id="btn-epg-refresh" class="ctrl sm epg-tab-refresh" title="EPG aktualisieren">↻</button>
+      <button class="ptab" data-panel="stream-info">Stream-Info</button>
+      <button class="ptab" data-panel="renderer-log">Renderer-Log</button>
+      <button class="ptab" data-panel="epg-log">EPG-Log</button>
+      <button class="ptab" data-panel="log">mpv-Log</button>
+      <button class="ptab" data-panel="debug-log">Debug-Log</button>
+      <span id="panel-toggle-icon" style="margin-left:auto;padding:0 12px;font-size:11px;color:var(--text2);font-family:var(--mono);display:flex;align-items:center">▲</span>
+    </div>
+  </div>
+
+  <!-- Info-Panel -->
+  <div id="info-panel" class="info-panel hidden">
+    <div class="panel-body" id="panel-now-next">
+      <div id="epg-content"><div class="epg-placeholder">Kanal wählen für EPG</div></div>
+    </div>
+    <div class="panel-body hidden" id="panel-stream-info">
+      <div class="info-grid">
+        <div class="info-item"><span class="ik">Codec</span><span class="iv" id="inf-codec">–</span></div>
+        <div class="info-item"><span class="ik">Audio</span><span class="iv" id="inf-audio">AAC</span></div>
+        <div class="info-item"><span class="ik">GPU</span><span class="iv ok" id="inf-gpu">–</span></div>
+        <div class="info-item"><span class="ik">Sample Rate</span><span class="iv" id="inf-fmt">–</span></div>
+        <div class="info-item"><span class="ik">Protokoll</span><span class="iv" id="inf-proto">–</span></div>
+        <div class="info-item"><span class="ik">Status</span><span class="iv ok" id="inf-status">Bereit</span></div>
+        <div class="info-item"><span class="ik">Resolution</span><span class="iv" id="inf-profile">–</span></div>
+        <div class="info-item"><span class="ik">Framerate</span><span class="iv" id="inf-mpv">–</span></div>
+      </div>
+    </div>
+    <div class="panel-body hidden log-panel" id="panel-renderer-log">
+      <div class="log-toprow">
+        <button type="button" class="log-toggle log-btn" title="Pause/Weiter">⏸</button>
+        <input type="text" id="renderer-log-search" class="log-search" placeholder="Log filtern..." />
+      </div>
+      <div id="panel-renderer-log-content" class="log-content"></div>
+    </div>
+    <div class="panel-body hidden log-panel" id="panel-epg-log">
+      <div class="log-toprow">
+        <button type="button" class="log-toggle log-btn" title="Pause/Weiter">⏸</button>
+        <input type="text" id="epg-log-search" class="log-search" placeholder="Log filtern..." />
+      </div>
+      <div id="panel-epg-log-content" class="log-content"></div>
+    </div>
+    <div class="panel-body hidden log-panel" id="panel-log">
+      <div class="log-toprow">
+        <button type="button" id="mpv-log-toggle" class="log-toggle log-btn" title="Pause/Weiter">⏸</button>
+        <input type="text" id="mpv-log-search" class="log-search" placeholder="Log filtern..." />
+      </div>
+      <pre id="panel-log-content" class="log-content"></pre>
+    </div>
+    <div class="panel-body hidden log-panel" id="panel-debug-log">
+      <div class="log-toprow">
+        <button type="button" class="log-toggle log-btn" title="Pause/Weiter">⏸</button>
+        <input type="text" id="debug-log-search" class="log-search" placeholder="Debug filtern..." />
+      </div>
+      <div id="panel-debug-log-content" class="log-content"></div>
+    </div>
+  </div>
+
+  <!-- Controls unten -->
+  <div id="controls-bar" class="controls-bar">
+    <button class="ctrl" id="btn-play-pause">⏸</button>
+    <button class="ctrl" id="btn-stop">⏹</button>
+    <button class="ctrl" id="btn-prev">⏮</button>
+    <button class="ctrl" id="btn-next">⏭</button>
+    <div class="vol-wrap">
+      <span class="ctrl-label">Vol</span>
+      <input type="range" id="vol-slider" min="0" max="100" value="80" />
+      <span id="vol-val" class="ctrl-label">80</span>
+    </div>
+    <div class="seek-wrap">
+      <button class="ctrl sm" onclick="window.api.seek(-30)">-30s</button>
+      <button class="ctrl sm" onclick="window.api.seek(+30)">+30s</button>
+    </div>
+    <button class="ctrl" id="btn-mute">🔊</button>
+    <!-- Zeitleiste für VOD/Serien -->
+    <div id="seek-timeline" class="seek-timeline hidden">
+      <span id="seek-pos" class="ctrl-label">0:00</span>
+      <input type="range" id="seek-bar" min="0" max="100" value="0" step="0.1" />
+      <span id="seek-dur" class="ctrl-label">0:00</span>
+    </div>
+  </div>
+
+  <!-- Kontextmenü -->
+  <div id="ctx-menu" class="ctx-menu hidden">
+    <div class="ctx-item" data-action="toggle-sidebar">📺  Kanalliste</div>
+    <div class="ctx-item" data-action="toggle-info">📋  EPG / Info</div>
+    <div class="ctx-item" data-action="toggle-controls">🎛  Steuerung</div>
+    <div class="ctx-sep"></div>
+    <div class="ctx-item" data-action="toggle-osd">🔢  OSD-Leiste</div>
+    <div class="ctx-item" data-action="toggle-resume">🔄  Letzte Wiedergabe fortsetzen</div>
+    <div class="ctx-sep"></div>
+    <div class="ctx-item" data-action="switch-profile">⇄  Profil wechseln</div>
+    <div class="ctx-item" data-action="fullscreen">⛶  Vollbild</div>
+  </div>
+
+</div>
+
+<div id="render-overlay" class="render-overlay hidden">
+  <div class="render-spinner"></div>
+  <div class="render-text" id="render-overlay-text">Lade Playlist…</div>
+</div>
+
+<div id="mpv-warning" class="mpv-warning hidden">
+  <strong>mpv nicht gefunden.</strong>
+  <a href="#" id="mpv-link">mpv.io/installation</a>
+</div>
+
+<script type="module" src="renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+{
+  "name": "xtream-player",
+  "version": "1.0.0",
+  "description": "Xtream Codes Media Player with GPU/NV12 decoding via mpv",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "copy-renderer": "node -e \"const fs=require('fs'),path=require('path');fs.mkdirSync('dist/renderer',{recursive:true});fs.mkdirSync('dist/main',{recursive:true});['index.html','style.css','renderer.js','api-worker.js'].forEach(f=>fs.copyFileSync('src/renderer/'+f,'dist/renderer/'+f));\"",
+    "build": "tsc && npm run copy-renderer",
+    "start": "npm run build && electron .",
+    "dev": "tsc && npm run copy-renderer && electron . --inspect",
+    "setup": "npm install",
+    "package": "npm run build && electron-builder",
+    "package:win": "npm run build && electron-builder --win nsis",
+    "package:mac": "npm run build && electron-builder --mac dmg",
+    "package:linux": "npm run build && electron-builder --linux AppImage"
+  },
+  "devDependencies": {
+    "@types/electron": "^1.6.10",
+    "@types/node": "^20.0.0",
+    "electron": "^41.1.0",
+    "electron-builder": "^26.8.1"
+  },
+  "build": {
+    "appId": "de.xtream.player",
+    "productName": "XStream Player",
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "mac": {
+      "target": "dmg"
+    },
+    "linux": {
+      "target": "AppImage"
+    },
+    "extraResources": []
+  },
+  "dependencies": {
+    "@iptv/xmltv": "^1.0.1",
+    "typescript": "^6.0.2"
+  }
+}

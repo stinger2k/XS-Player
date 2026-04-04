@@ -1,0 +1,2437 @@
+/**
+ * XStream Player — Renderer v4
+ * Vollbild-Player · Rechtsklick-UI · Profil-System
+ */
+
+// ── XMLTV Parser ──────────────────────────────────────────────────────────────
+// Parser-Funktion für xmltv.php-Ausgabe (DOMParser im Renderer)
+function parseXmltv(xmlText) {
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(xmlText, "application/xml");
+    if (!doc || !doc.documentElement || doc.querySelector("parsererror")) {
+      throw new Error("XMLTV parse error");
+    }
+    const programmes = Array.from(doc.querySelectorAll("programme")).map(pr => ({
+      start: pr.getAttribute("start"),
+      stop: pr.getAttribute("stop"),
+      channel: pr.getAttribute("channel") || pr.getAttribute("channel_id") || "",
+      title: pr.querySelector("title")?.textContent ?? "",
+      description: pr.querySelector("desc, description")?.textContent ?? ""
+    }));
+    return { programmes };
+  } catch (err) {
+    epgLog("[XMLTV] parseXmltv failed", err);
+    return { programmes: [] };
+  }
+}
+
+const apiWorker = new Worker(new URL('./api-worker.js', import.meta.url), { type: 'module' });
+const _apiWorkerPromises = new Map();
+let _apiWorkerCounter = 1;
+apiWorker.onmessage = (event) => {
+  const { id, result, error } = event.data;
+  const promise = _apiWorkerPromises.get(id);
+  if (!promise) return;
+  _apiWorkerPromises.delete(id);
+  if (error) promise.reject(new Error(error));
+  else promise.resolve(result);
+};
+function callApiWorker(cmd, args) {
+  return new Promise((resolve, reject) => {
+    const id = _apiWorkerCounter++;
+    _apiWorkerPromises.set(id, { resolve, reject });
+    apiWorker.postMessage({ id, cmd, args });
+  });
+}
+
+// ── Xtream API ─────────────────────────────────────────────────────────────────
+
+class XtreamClient {
+  constructor(cfg) {
+    this.base = cfg.baseUrl.replace(/\/$/, "");
+    this.user = cfg.username;
+    this.pass = cfg.password;
+    this.timeout = cfg.timeout || 15000;
+  }
+  async _get(path, params = {}) {
+    const fullParams = { ...params, username: this.user, password: this.pass };
+    const url = new URL(`${this.base}${path}`);
+    Object.entries(fullParams).forEach(([k, v]) => {
+      if (v === undefined || v === null) return;
+      url.searchParams.set(k, String(v));
+    });
+    const safeUrl = url.toString().replace(/([?&]password=)[^&]*/i, '$1*****');
+    console.log("[API] load URL:", safeUrl);
+    const result = await callApiWorker("apiGet", {
+      baseUrl: this.base,
+      path,
+      params: fullParams,
+      timeout: this.timeout,
+    });
+    return result;
+  }
+  authenticate()          { return this._get("/player_api.php", { action: "authenticate" }); }
+  getLiveCategories()     { return this._get("/player_api.php", { action: "get_live_categories" }); }
+  getLiveStreams(catId)    { return this._get("/player_api.php", { action: "get_live_streams",    ...(catId?{category_id:catId}:{}) }); }
+  getVODCategories()      { return this._get("/player_api.php", { action: "get_vod_categories" }); }
+  getVODStreams(catId)     { return this._get("/player_api.php", { action: "get_vod_streams",     ...(catId?{category_id:catId}:{}) }); }
+  getVODInfo(id)           { return this._get("/player_api.php", { action: "get_vod_info", vod_id: String(id) }); }
+  getSeriesCategories()   { return this._get("/player_api.php", { action: "get_series_categories" }); }
+  getSeries(catId)        { return this._get("/player_api.php", { action: "get_series",           ...(catId?{category_id:catId}:{}) }); }
+  getSeriesInfo(id)       { return this._get("/player_api.php", { action: "get_series_info", series_id: String(id) }); }
+  async getEPG(streamId, limit = 50) {
+    const r = await this._get("/player_api.php", { action: "get_simple_data_table", stream_id: String(streamId), limit: String(limit) });
+    return r.epg_listings || [];
+  }
+ async getFullXMLTV() {
+    return await callApiWorker("getFullXMLTV", {
+      baseUrl: this.base,
+      username: this.user,
+      password: this.pass,
+      timeout: 60000,
+    });
+  }  
+  _parseXMLTVtoEPG(xmlText) {
+    const entries = [];
+    try {
+      epgLog("[XMLTV] raw size: " + (xmlText ? xmlText.length : 0) + " bytes");
+      const xmltv = parseXmltv(xmlText);
+      if (!xmltv.programmes || !Array.isArray(xmltv.programmes)) {
+        epgLog("[XMLTV] parser returned no programmes");
+        return entries;
+      }
+      epgLog("[XMLTV] Programme parsed: " + xmltv.programmes.length);
+      for (const prog of xmltv.programmes) {
+        if (!prog.start || !prog.stop) {
+          epgLog("[XMLTV] programme missing start/stop: " + JSON.stringify({ start: prog.start, stop: prog.stop, channel: prog.channel }));
+          continue;
+        }
+        const startTs = this._xmltvTimeToUnix(prog.start);
+        const stopTs = this._xmltvTimeToUnix(prog.stop);
+        if (startTs <= 0 || stopTs <= 0 || stopTs <= startTs) {
+          epgLog("[XMLTV]  programme invalid times: " + JSON.stringify({ start: prog.start, stop: prog.stop, startTs, stopTs }));
+          continue;
+        }
+
+        entries.push({
+          start_timestamp: startTs,
+          stop_timestamp: stopTs,
+          channel: prog.channel || "",
+          title: prog.title || "",
+          description: prog.description || ""
+        });
+      }
+      console.log("[XMLTV] EPG entries converted:", entries.length);
+    } catch (err) {
+      console.warn("[XMLTV] Parse failed:", err.message || err);
+    }
+    return entries;
+  }
+  _xmltvTimeToUnix(timeValue) {
+    // Handle both Date objects (from @iptv/xmltv) and strings (fallback)
+    if (!timeValue) return 0;
+    if (timeValue instanceof Date) {
+      return Math.floor(timeValue.getTime() / 1000);
+    }
+    // Fallback for string format: 20260403144500 +0000 -> Unix seconds
+    const dt = timeValue.slice(0, 14);
+    const date = new Date(
+      parseInt(dt.slice(0, 4)),
+      parseInt(dt.slice(4, 6)) - 1,
+      parseInt(dt.slice(6, 8)),
+      parseInt(dt.slice(8, 10)),
+      parseInt(dt.slice(10, 12)),
+      parseInt(dt.slice(12, 14))
+    );
+    return Math.floor(date.getTime() / 1000);
+  }
+  getRadioCategories()    { return this._get("/player_api.php", { action: "get_live_categories" }); }
+  getRadioStreams(catId)   { return this._get("/player_api.php", { action: "get_live_streams", ...(catId?{category_id:catId}:{}) }); }
+  liveUrl(id)              { return `${this.base}/${this.user}/${this.pass}/${id}`; }
+  vodUrl(id, ext="mp4")    { return `${this.base}/movie/${this.user}/${this.pass}/${id}.${ext}`; }
+  seriesUrl(id, ext="mkv") { return `${this.base}/series/${this.user}/${this.pass}/${id}.${ext}`; }
+  static decodeEPG(s) {
+    if (!s || typeof s !== "string") return "";
+    let raw;
+    try {
+      raw = atob(s);
+    } catch {
+      return s;
+    }
+    try {
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i += 1) {
+        bytes[i] = raw.charCodeAt(i);
+      }
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      return raw;
+    }
+  }
+}
+
+// ── State ─────────────────────────────────────────────────────────────────────
+
+const state = {
+  client: null, mode: "live",
+  categories: [], channels: [], filtered: [],
+  selCat: null, selCatPerMode: { live: null, vod: null, series: null, radio: null }, selCh: null, playing: false, paused: false,
+  profiles: [], activeProfile: null,
+  editingProfileId: null, formMode: "connect",
+  // UI visibility
+  ui: { sidebar: false, info: false, controls: false, osd: true },
+  // Session restore
+  resumeEnabled: true,
+  lastSession: null,
+  selSeriesId: null,
+  selEpisodeId: null,
+  volume: 80,
+  // API-Daten-Cache: Kategorien + Streams pro Modus bis App-Neustart
+  _apiCache: { live: null, vod: null, series: null, radio: null },
+  // Letzte Play-Info für Replay-Button
+  lastPlayInfo: null, // { url, title }
+  currentSeriesInfo: null,
+  // Aktives Panel merken (für toggle + restore)
+  activePanel: "now-next",
+  // Info-Panel war offen bevor UI ausgeblendet wurde
+  _lastInfoOpen: false,
+  // Rendering-Task guard (beim Laden großer Playlists)
+  _renderTaskId: 0,
+};
+
+// Warte auf electronAPI (Preload muss fertig sein)
+const api = window.electronAPI;
+if (!api) {
+  document.body.innerHTML = '<div style="color:red;padding:2rem;font-family:monospace">FEHLER: electronAPI nicht verfügbar.<br>Preload nicht geladen?<br>Bitte App neu starten.</div>';
+  throw new Error("electronAPI not available - preload failed");
+}
+window.api = api;
+
+window.addEventListener("error", (event) => {
+  console.error("[GLOBAL ERROR]", event.message, event.error);
+  const loginError = $("login-error");
+  if (loginError) loginError.textContent = event.message || "Ein unerwarteter Fehler ist aufgetreten";
+});
+window.addEventListener("unhandledrejection", (event) => {
+  console.error("[UNHANDLED REJECTION]", event.reason);
+  const loginError = $("login-error");
+  if (loginError) loginError.textContent = (event.reason && event.reason.message) ? event.reason.message : "Unhandled rejection";
+});
+
+// ── Image Cache ───────────────────────────────────────────────────────────────
+// Bilder werden direkt per remote-URL angezeigt (sofort sichtbar).
+// Nach erfolgreichem Laden wird ein Blob gecached für spätere Re-Renders.
+
+const _imgCache = new Map();   // remoteUrl → blobUrl (nur nach fertigem load)
+
+function cacheImageOnLoad(img) {
+  // Wird als onload aufgerufen: Bild ist fertig geladen → als Blob cachen
+  const url = img.dataset.src;
+  if (!url || _imgCache.has(url)) return;
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    canvas.getContext("2d").drawImage(img, 0, 0);
+    canvas.toBlob(blob => {
+      if (blob) {
+        const blobUrl = URL.createObjectURL(blob);
+        _imgCache.set(url, blobUrl);
+      }
+    });
+  } catch { /* cross-origin, ignorieren */ }
+}
+// Global verfügbar für inline onload
+window._cacheImg = cacheImageOnLoad;
+
+function imgTag(remoteUrl, cssClass, hue, abbr, fallbackClass = "") {
+  if (!remoteUrl) {
+    return `<div class="ch-icon ${fallbackClass}" style="background:hsl(${hue},40%,20%);color:hsl(${hue},70%,65%)">${abbr}</div>`;
+  }
+  // Gecachte Blob-URL verwenden falls vorhanden, sonst direkt remote-URL
+  const src = _imgCache.get(remoteUrl) || remoteUrl;
+  return `<img src="${src}" data-src="${remoteUrl}" class="${cssClass}" onload="window._cacheImg(this)" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" />`
+    + `<div class="ch-icon ${fallbackClass} ch-icon-fallback" style="display:none;background:hsl(${hue},40%,20%);color:hsl(${hue},70%,65%)">${abbr}</div>`;
+}
+
+function showRenderOverlay(txt = "Lade Playlist…") {
+  const overlay = $("render-overlay");
+  const textEl = $("render-overlay-text");
+  if (!overlay || !textEl) return;
+  textEl.textContent = txt;
+  overlay.classList.remove("hidden");
+}
+
+function hideRenderOverlay() {
+  const overlay = $("render-overlay");
+  if (!overlay) return;
+  overlay.classList.add("hidden");
+}
+
+// ── Session Persistence ───────────────────────────────────────────────────────
+// Speichert letzte Kategorie + Stream in localStorage für Resume bei Neustart
+
+function saveSession() {
+  if (!state.activeProfile) return;
+  const key = "xs_session_" + state.activeProfile.id;
+  const data = {
+    mode: state.mode,
+    selCatPerMode: state.selCatPerMode,
+    streamId: state.selCh || null,
+    seriesId: state.selSeriesId || null,
+    episodeId: state.selEpisodeId || null,
+    lastPlayInfo: state.lastPlayInfo || null,
+    resumeEnabled: state.resumeEnabled,
+    volume: Number.isFinite(state.volume) ? state.volume : +$("vol-slider").value,
+  };
+  try { localStorage.setItem(key, JSON.stringify(data)); } catch {}
+}
+
+function loadSession() {
+  if (!state.activeProfile) return null;
+  const key = "xs_session_" + state.activeProfile.id;
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const data = JSON.parse(raw);
+      state.resumeEnabled = data.resumeEnabled !== false;
+      state.selCatPerMode = data.selCatPerMode || { live: null, vod: null, series: null, radio: null };
+      state.volume = Number.isFinite(data.volume) ? data.volume : state.volume;
+      return data;
+    }
+  } catch {}
+  return null;
+}
+
+// ── DOM ───────────────────────────────────────────────────────────────────────
+
+const $ = id => document.getElementById(id);
+
+// ── Renderer-Log: console.log Ausgaben im UI Panel erfassen ──────────────────
+const _origLog = console.log.bind(console);
+let _logPaused = false;
+let _logFilter = "";
+const _mpvLogBuffer = [];
+const _rendererLogBuffer = [];
+const _epgLogBuffer = [];
+const _debugLogBuffer = [];
+let _lastDebugLogMessage = "";
+
+function _ts() {
+  const d = new Date();
+  return d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    + "." + String(d.getMilliseconds()).padStart(3, "0");
+}
+
+function rLog(...args) {
+  _origLog(...args);
+  const msg = args.map(a => typeof a === "object" ? JSON.stringify(a) : String(a)).join(" ");
+  const line = `[${_ts()}] ${msg}`;
+  _rendererLogBuffer.push(line);
+  if (_rendererLogBuffer.length > 500) _rendererLogBuffer.shift();
+  if (state.activePanel === "renderer-log") _refreshRendererLog();
+}
+console.log = rLog;
+
+// ── UI Visibility ─────────────────────────────────────────────────────────────
+
+// Panel-Tab umschalten (global verfügbar für setUI und Tab-Leiste)
+function switchPanel(panel) {
+  document.querySelectorAll(".ptab").forEach(b => {
+    b.classList.toggle("active", b.dataset.panel === panel);
+  });
+  ["panel-now-next","panel-stream-info","panel-renderer-log","panel-epg-log","panel-log","panel-debug-log"].forEach(id =>
+    $(id).classList.toggle("hidden", id !== "panel-" + panel));
+  // EPG: zur aktiven Sendung scrollen, Logs: zum letzten Eintrag
+  const active = $("panel-" + panel);
+  if (!active) return;
+  if (panel === "now-next") {
+    const epgActive = active.querySelector(".epg-active");
+    if (epgActive) epgActive.scrollIntoView({ block: "nearest" });
+  } else {
+    active.scrollTop = active.scrollHeight;
+    if (panel === "renderer-log" || panel === "epg-log" || panel === "log") {
+      _refreshCurrentLogPanel();
+    }
+  }
+}
+
+function setSidebarOpen(open) {
+  // Controls, Tab-Leiste und Info-Panel mit Sidebar mitverschieben
+  ["controls-bar", "panel-tab-bar", "info-panel"].forEach(id =>
+    $(id).classList.toggle("sidebar-open", open));
+  setTimeout(sendBounds, 3);
+}
+
+function setUI(key, visible) {
+  state.ui[key] = visible;
+  if (key === "sidebar") {
+    $("sidebar").classList.toggle("hidden", !visible);
+    setSidebarOpen(visible);
+  } else if (key === "controls") {
+    $("controls-bar").classList.toggle("hidden", !visible);
+    $("panel-tab-bar").classList.toggle("hidden", !visible);
+    if (!visible) {
+      // Info-State merken bevor es geschlossen wird
+      state._lastInfoOpen = state.ui.info;
+      if (state.ui.info) setUI("info", false);
+    } else {
+      // Info-Panel wiederherstellen wenn es vorher offen war
+      if (state._lastInfoOpen) {
+        setTimeout(() => setUI("info", true), 5);
+      }
+    }
+    setTimeout(sendBounds, 3);
+  } else if (key === "osd") {
+    $("osd-top").classList.toggle("hidden", !visible);
+    setTimeout(sendBounds, 3);
+  } else if (key === "info") {
+    const panel = $("info-panel");
+    if (visible) {
+      panel.classList.remove("hidden", "open");
+      requestAnimationFrame(() => panel.classList.add("open"));
+      // Letzte aktive Tab-Ansicht wiederherstellen
+      if (typeof switchPanel === "function") switchPanel(state.activePanel);
+      // Bounds nach CSS-Transition (0.08s = 80ms)
+      setTimeout(sendBounds, 100);
+    } else {
+      panel.classList.remove("open");
+      setTimeout(() => {
+        panel.classList.add("hidden");
+        sendBounds();
+      }, 120);
+    }
+    const icon = $("panel-toggle-icon");
+    if (icon) icon.textContent = visible ? "▼" : "▲";
+  }
+}
+
+function toggleUI(key) { setUI(key, !state.ui[key]); }
+
+// ── Kontextmenü ───────────────────────────────────────────────────────────────
+
+const ctxMenu = $("ctx-menu");
+
+function showCtxMenu(x, y) {
+  ctxMenu.querySelectorAll(".ctx-item").forEach(el => {
+    const action = el.dataset.action;
+    const checked = {
+      "toggle-sidebar":  state.ui.sidebar,
+      "toggle-info":     state.ui.info,
+      "toggle-controls": state.ui.controls,
+      "toggle-osd":      state.ui.osd,
+      "toggle-resume":   state.resumeEnabled,
+    }[action];
+    if (checked !== undefined) el.classList.toggle("checked", checked);
+  });
+
+  // mpv ist ein natives Win32-Fenster und liegt IMMER über DOM-Elementen.
+  // Deshalb mpv temporär ausblenden solange das Kontextmenü offen ist.
+  api.hideMpv();
+
+  ctxMenu.classList.remove("hidden");
+  const mw = ctxMenu.offsetWidth  || 220;
+  const mh = ctxMenu.offsetHeight || 280;
+  ctxMenu.style.left = Math.min(x, window.innerWidth  - mw - 8) + "px";
+  ctxMenu.style.top  = Math.min(y, window.innerHeight - mh - 8) + "px";
+}
+
+async function hideCtxMenu() {
+  ctxMenu.classList.add("hidden");
+  // Prüfen ob letzter hideMpv() von stopStream kam (Flag in main.ts)
+  const hidden = await api.isMpvHidden();
+  if (!hidden) {
+    api.showMpv();
+  }
+}
+
+// ── Fullscreen Toggle ────────────────────────────────────────────────────────
+
+function toggleFullscreen() {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+  else document.exitFullscreen();
+}
+
+$("mpv-click-catcher").addEventListener("dblclick", toggleFullscreen);
+
+// OSD im Vollbild beibehalten — Bounds nach Fullscreen-Wechsel neu berechnen
+document.addEventListener("fullscreenchange", () => {
+  console.log("[UI] fullscreenchange");
+  setTimeout(sendBounds, 5);
+});
+
+// ── Rechtsklick-Handling ─────────────────────────────────────────────────────
+
+function handleRightClick(x, y) {
+  console.log("[UI] handleRightClick at", x, y, "menuOpen:", !ctxMenu.classList.contains("hidden"));
+  // Wenn Menü offen → nur schließen
+  if (!ctxMenu.classList.contains("hidden")) {
+    hideCtxMenu();
+    return;
+  }
+  const ctxEnabled = $("chk-ctx-menu")?.checked;
+  if (ctxEnabled) {
+    showCtxMenu(x, y);
+  } else {
+    const nextVisible = !state.ui.sidebar;
+    setUI("sidebar",  nextVisible);
+    setUI("controls", nextVisible);
+  }
+}
+
+// Rechtsklick auf click-catcher: mousedown + contextmenu (doppelt abgesichert)
+const clickCatcher = $("mpv-click-catcher");
+
+clickCatcher.addEventListener("mousedown", e => {
+  if (e.button === 2) {
+    console.log("[UI] click-catcher mousedown button=2");
+    e.preventDefault();
+    e.stopPropagation();
+    handleRightClick(e.clientX, e.clientY);
+  }
+});
+
+clickCatcher.addEventListener("contextmenu", e => {
+  console.log("[UI] click-catcher contextmenu");
+  e.preventDefault();
+  e.stopPropagation();
+  // mousedown hat bereits reagiert — nur blockieren
+});
+
+// Document contextmenu fallback disabled to avoid duplicate handling.
+// document.addEventListener("contextmenu", e => {
+//   if (!$("player-screen").classList.contains("active")) return;
+//   e.preventDefault();
+//   console.log("[UI] document contextmenu fallback");
+//   handleRightClick(e.clientX, e.clientY);
+// });
+
+document.addEventListener("click", e => {
+  if (!ctxMenu.contains(e.target)) hideCtxMenu();
+});
+
+ctxMenu.querySelectorAll(".ctx-item").forEach(el => {
+  el.addEventListener("click", async () => {
+    hideCtxMenu();
+    switch (el.dataset.action) {
+      case "toggle-sidebar":  toggleUI("sidebar");  break;
+      case "toggle-info":     toggleUI("info");     break;
+      case "toggle-controls": toggleUI("controls"); break;
+      case "toggle-osd":      toggleUI("osd");      break;
+      case "toggle-resume":
+        state.resumeEnabled = !state.resumeEnabled;
+        saveSession();
+        break;
+      case "switch-profile":  switchToLogin();      break;
+      case "fullscreen":
+        toggleFullscreen();
+        break;
+    }
+  });
+});
+
+// ── Bounds Sender ─────────────────────────────────────────────────────────────
+
+function sendBounds() {
+  const sidebarW = state.ui.sidebar  ? 312 : 0;
+  const osdH     = state.ui.osd      ? 40  : 0;
+  const ctrlH    = state.ui.controls ? 52  : 0;
+  const tabH     = state.ui.controls ? 34  : 0;
+  const infoH    = state.ui.info     ? 238 : 0;
+  const bottomH  = ctrlH + tabH + infoH;
+  const x = sidebarW;
+  // Im Vollbild kein extra Pad nötig (keine Titelleiste), sonst 5%
+  const isFS = !!document.fullscreenElement;
+  const topPad = isFS ? 0 : Math.round(window.innerHeight * 0.00);
+  const y = osdH + topPad;
+  const w = Math.max(window.innerWidth  - x, 10);
+  const h = Math.max(window.innerHeight - y - bottomH, 10);
+  api.setBounds({ x, y, width: w, height: h });
+}
+
+// ── Boot ──────────────────────────────────────────────────────────────────────
+
+console.log("[BOOT] renderer startup");
+
+(async () => {
+  console.log("[BOOT] before mpv path check");
+  try {
+    const mpvPath = await api.getMpvPath();
+    console.log("[MPV] Path:", mpvPath);
+  } catch (err) {
+    console.warn("[MPV] getMpvPath failed", err);
+  }
+
+  let installed = false;
+  try {
+    installed = await api.isInstalled();
+  } catch (err) {
+    console.warn("[MPV] isInstalled failed", err);
+  }
+
+  console.log("[MPV] isInstalled:", installed);
+  if (!installed) {
+    $("mpv-warning").classList.remove("hidden");
+    $("mpv-link").addEventListener("click", () => api.openExternal("https://mpv.io/installation/"));
+  }
+
+  // Initiale Bounds forcieren damit Click-Catcher korrekt positioniert ist
+  // sendBounds();
+  // Nochmal nach kurzem Delay (Electron Fenster hat sich ggf. noch nicht stabilisiert)
+  // setTimeout(sendBounds, 300);
+
+  api.onResize(() => sendBounds());
+  window.addEventListener("resize", sendBounds);
+
+  api.onPlaying(({ title }) => {
+    console.log("[UI] onPlaying:", title);
+    const displayTitle = title || state.lastPlayInfo?.title || "Active";
+    setStatus("live", `▶  ${displayTitle}`);
+    $("player-overlay").classList.add("hidden");
+    $("osd-channel").textContent = displayTitle;
+    state.playing = true;
+    state.paused = false;
+    $("btn-play-pause").textContent = "⏸";
+    // Zeitleiste für VOD/Serien einblenden
+    const isVodOrSeries = state.mode === "vod" || state.mode === "series";
+    $("seek-timeline").classList.toggle("hidden", !isVodOrSeries);
+    if (isVodOrSeries) startSeekUpdater();
+    else stopSeekUpdater();
+    startMpvVideoInfoUpdater();
+    // Bounds nochmal forcieren nach Streamstart
+    setTimeout(sendBounds, 100);
+  });
+  api.onStopped(() => {
+    console.log("[UI] onStopped");
+    setStatus("idle", "Gestoppt");
+    state.playing = false;
+    state.paused = false;
+    $("btn-play-pause").textContent = "▶";
+    $("player-overlay").classList.remove("hidden");
+    $("seek-timeline").classList.add("hidden");
+    stopSeekUpdater();
+    stopMpvVideoInfoUpdater();
+  });
+  api.onError(({ message }) => { setStatus("err", "Fehler"); console.log("[ERROR]", message); });
+  api.onCodecInfo(info => { parseCodecInfo(info); });
+  // mpv stderr/stdout → direkt ins mpv-Log Panel und OSD-Status-Parsen
+  api.onMpvLog(msg => {
+    parseCodecInfo(msg);
+    mpvLog(msg);
+  });
+  api.onDebug(msg => debugLog(msg));
+
+  function updateLogToggleButtons() {
+    document.querySelectorAll(".log-toggle").forEach(btn => {
+      btn.textContent = _logPaused ? "▶" : "⏸";
+    });
+  }
+
+  function toggleLogPause() {
+    _logPaused = !_logPaused;
+    updateLogToggleButtons();
+    if (!_logPaused) _refreshCurrentLogPanel();
+  }
+
+  document.querySelectorAll(".log-toggle").forEach(btn => {
+    btn.addEventListener("click", toggleLogPause);
+  });
+  updateLogToggleButtons();
+
+  document.querySelectorAll(".log-search").forEach(input => {
+    input.addEventListener("input", (e) => {
+      _logFilter = e.target.value;
+      document.querySelectorAll(".log-search").forEach(i => i.value = _logFilter);
+      _refreshCurrentLogPanel();
+    });
+  });
+
+  try {
+    await loadProfilesFromDisk();
+    if (state.activeProfile) {
+      console.log("[PROFILE] auto login with active profile", state.activeProfile.id);
+      await connectWithProfile(state.activeProfile, 15000, true);
+    }
+  } catch (err) {
+    console.error("[PROFILE] loadProfilesFromDisk failed", err);
+    $("profile-list").innerHTML = '<div style="font-size:12px;color:var(--text2);font-family:var(--mono);padding:4px 0">Profile konnten nicht geladen werden</div>';
+  }
+  renderProfiles();
+
+  // Close-Buttons
+  $("btn-close-sidebar").addEventListener("click", () => setUI("sidebar", false));
+
+  // Tab-Leiste: Klick öffnet/schließt Info-Panel
+  $("panel-tab-bar").addEventListener("click", (e) => {
+    const ptab = e.target.closest(".ptab");
+    if (ptab) {
+      const panel = ptab.dataset.panel;
+      // Klick auf bereits aktiven Tab → Panel zuklappen/aufklappen (toggle)
+      if (ptab.classList.contains("active") && state.ui.info) {
+        toggleUI("info");
+        return;
+      }
+      // Panel öffnen falls zu
+      if (!state.ui.info) setUI("info", true);
+      // Tab wechseln + merken
+      state.activePanel = panel;
+      switchPanel(panel);
+      return;
+    }
+    // Klick auf Toggle-Icon oder leere Fläche → auf/zuklappen
+    toggleUI("info");
+  });
+  $("btn-switch-profile").addEventListener("click", switchToLogin);
+})();
+
+// ── Profil wechseln ───────────────────────────────────────────────────────────
+
+function normalizeUrl(url) {
+  if (!url || typeof url !== "string") return "";
+  let cleaned = url.trim();
+  try {
+    const u = new URL(cleaned);
+    u.hash = "";
+    u.search = "";
+    cleaned = u.toString();
+  } catch {
+    // no-op if invalid URL string: fallback to trimming and removing trailing slash
+    cleaned = cleaned.replace(/\/+$/, "");
+  }
+  return cleaned.replace(/\/+$/, "");
+}
+
+async function switchToLogin() {
+  await api.stop();
+  // API-Cache leeren bei Profilwechsel
+  state._apiCache = { live: null, vod: null, series: null, radio: null };
+  $("player-overlay").classList.remove("hidden");
+  $("player-screen").classList.remove("active");
+  $("login-screen").classList.add("active");
+  state.client = null;
+  await loadProfilesFromDisk();
+}
+
+function withTimeout(promise, ms, message) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message || "Timeout")), ms);
+    promise.then(value => {
+      clearTimeout(timer);
+      resolve(value);
+    }).catch(err => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
+async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
+  const label = auto ? "Auto verbinde…" : "Verbinde…";
+  $("btn-connect").disabled = true;
+  $("btn-connect").textContent = label;
+  $("login-error").textContent = "";
+
+  try {
+    console.log("[PROFILE] connectWithProfile", { profileId: profile.id, auto });
+    const normalizedUrl = normalizeUrl(profile.url);
+    const client = new XtreamClient({ baseUrl: normalizedUrl, username: profile.username, password: profile.password, timeout: 15000 });
+    const auth = await withTimeout(client.authenticate(), timeoutMs, "Verbindungstimeout");
+    if (!auth?.user_info || auth.user_info.auth === 0) throw new Error("Ungültige Zugangsdaten");
+
+    if (profile.id) {
+      await api.profilesSetActive(profile.id);
+      await loadProfilesFromDisk();
+      state.activeProfile = state.profiles.find(p => p.id === profile.id) || profile;
+    } else {
+      state.activeProfile = profile;
+    }
+    state.client = client;
+    $("inf-profile").textContent = "–";
+    $("inf-fmt").textContent = "–";
+    $("inf-status").textContent = auth.user_info.status;
+    $("inf-mpv").textContent = "–";
+
+    $("login-screen").classList.remove("active");
+    $("player-screen").classList.add("active");
+
+    setUI("osd", true);
+    setUI("sidebar", true);
+    setUI("controls", true);
+    state.ui.info = false;
+
+    initEPGStore().catch(err => console.warn("[EPG-STORE] init failed", err));
+
+    (async () => {
+      try {
+        await api.showMpv();
+      } catch (err) {
+        console.warn("[LOGIN] showMpv initial failed:", err.message || err);
+        setTimeout(() => {
+          api.showMpv().catch(e => console.warn("[LOGIN] showMpv retry failed:", e.message || e));
+        }, 1000);
+      }
+    })();
+
+    const session = loadSession();
+    const storedVolume = Number.isFinite(state.volume) ? state.volume : 80;
+    $("vol-slider").value = String(storedVolume);
+    $("vol-val").textContent = storedVolume;
+    api.setVolume(storedVolume).catch(() => {});
+    if (session && state.resumeEnabled) {
+      const mode = session.mode || "live";
+      state.mode = mode;
+      document.querySelectorAll(".nav-pill").forEach(b => b.classList.toggle("active", b.dataset.view === mode));
+      setTimeout(async () => {
+        try {
+          if (mode === "live") await loadLiveChannels();
+          else if (mode === "vod") await loadVOD();
+          else if (mode === "series") await loadSeries();
+          else if (mode === "radio") await loadRadio();
+
+          state.selCat = state.selCatPerMode[mode] || null;
+          if (state.selCat) {
+            state.filtered = state.channels.filter(c => c.category_id === state.selCat);
+            $("cat-list").querySelectorAll(".cat-item").forEach(el => {
+              const isActive = el.dataset.id === state.selCat;
+              el.classList.toggle("active", isActive);
+              if (isActive) el.scrollIntoView({ block: "nearest" });
+            });
+            if (mode === "vod") renderVODList(state.filtered);
+            else if (mode === "series") renderSeriesList(state.filtered);
+            else if (mode === "radio") renderRadioList(state.filtered);
+            else renderChannels(state.filtered);
+          }
+
+          let resumed = false;
+          if (session.streamId) {
+            const ch = state.channels.find(c => (c.stream_id === session.streamId) || (c.series_id === session.streamId));
+            if (ch) {
+              if (mode === "live") { await selectChannel(ch); resumed = true; }
+              else if (mode === "radio") { await selectRadio(ch); resumed = true; }
+              setTimeout(() => {
+                const activeEl = $("ch-list").querySelector(".ch-item.active");
+                if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
+              }, 50);
+            }
+          }
+
+          if (!resumed && mode === "series" && session.seriesId) {
+            const series = state.channels.find(c => c.series_id === session.seriesId);
+            if (series) {
+              state.selSeriesId = String(session.seriesId);
+              state.selEpisodeId = session.episodeId || null;
+              saveSession();
+              await openSeries(series, true);
+              if (session.episodeId && session.lastPlayInfo?.url) {
+                try {
+                  await api.play(session.lastPlayInfo.url, session.lastPlayInfo.title || series.name);
+                  resumed = true;
+                } catch (err) {
+                  console.error("[RESUME] series playback failed", err);
+                }
+              }
+            }
+          }
+
+          if (!resumed && session.lastPlayInfo?.url && state.resumeEnabled) {
+            try {
+              if (state.mode === "series" && state.selSeriesId && state.selEpisodeId) {
+                await maybeOpenActiveSeries();
+              }
+              await api.play(session.lastPlayInfo.url, session.lastPlayInfo.title || "Resume");
+              resumed = true;
+              if (state.mode === "series" && state.selSeriesId && state.selEpisodeId) {
+                await maybeOpenActiveSeries();
+              }
+            } catch (err) {
+              console.error("[RESUME] lastPlayInfo failed", err);
+            }
+          }
+
+          if (resumed) {
+            setUI("info", true);
+            if (state.activePanel) switchPanel(state.activePanel);
+          }
+        } catch (err) {
+          console.error("[LOGIN] resume failed", err);
+        }
+      }, 100);
+    }
+
+    return true;
+  } catch (err) {
+    console.error("[LOGIN] failed", err);
+    $("login-error").textContent = err.message || (auto ? "Automatische Verbindung fehlgeschlagen" : "Verbindung fehlgeschlagen");
+    return false;
+  } finally {
+    $("btn-connect").disabled = false;
+    $("btn-connect").textContent = "Verbinden";
+  }
+}
+
+// ── Profile ───────────────────────────────────────────────────────────────────
+
+async function loadProfilesFromDisk() {
+  console.log("[PROFILE] loadProfilesFromDisk");
+  let store = { profiles: [], activeProfileId: null };
+  try {
+    const result = await api.profilesLoad();
+    if (result && Array.isArray(result.profiles)) {
+      store = {
+        profiles: Array.isArray(result.profiles) ? result.profiles : [],
+        activeProfileId: result.activeProfileId || null,
+      };
+    } else {
+      console.warn("[PROFILE] profilesLoad returned invalid data", result);
+    }
+  } catch (err) {
+    console.error("[PROFILE] profilesLoad failed", err);
+    // Legacy fallback: localStorage-based profiles (vorherige Version)
+    try {
+      const saved = localStorage.getItem("xtream-profiles");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && Array.isArray(parsed.profiles)) {
+          console.log("[PROFILE] localStorage fallback profiles loaded", parsed.profiles.length);
+          store = {
+            profiles: parsed.profiles,
+            activeProfileId: parsed.activeProfileId || null,
+          };
+        }
+      }
+    } catch (err2) {
+      console.error("[PROFILE] localStorage fallback failed", err2);
+    }
+  }
+
+  state.profiles = store.profiles;
+  state.activeProfile = state.profiles.find(p => p.id === store.activeProfileId) || null;
+
+  if (!state.activeProfile && state.profiles.length > 0) {
+    state.activeProfile = state.profiles.sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0))[0];
+    await api.profilesSetActive(state.activeProfile.id);
+  }
+
+  console.log("[PROFILE] loaded", state.profiles.length, "profiles", "active:", state.activeProfile?.id);
+  renderProfiles();
+
+  if (state.activeProfile) {
+    fillForm(state.activeProfile);
+    setFormMode("connect");
+  } else if (!state.profiles.length) {
+    setFormMode("new");
+  } else {
+    setFormMode("connect");
+  }
+}
+
+function renderProfiles() {
+  const profileList = $("profile-list");
+  if (!state.profiles.length) {
+    profileList.innerHTML = '<div style="font-size:12px;color:var(--text2);font-family:var(--mono);padding:4px 0">Noch keine Profile — neues anlegen</div>';
+    return;
+  }
+  profileList.innerHTML = state.profiles
+    .sort((a, b) => b.lastUsed - a.lastUsed)
+    .map(p => `
+      <div class="profile-item${p.id===state.activeProfile?.id?" active":""}" data-id="${p.id}">
+        <div class="profile-dot"></div>
+        <div class="profile-info">
+          <div class="profile-name">${p.name||p.username}</div>
+          <div class="profile-url">${p.url}</div>
+        </div>
+        <div class="profile-actions">
+          <button class="profile-btn def" data-id="${p.id}" title="Als Standard setzen">${p.id===state.activeProfile?.id?"★":"☆"}</button>
+          <button class="profile-btn edit" data-id="${p.id}" title="Bearbeiten">✎</button>
+          <button class="profile-btn del"  data-id="${p.id}" title="Löschen">✕</button>
+        </div>
+      </div>`).join("");
+
+  profileList.querySelectorAll(".profile-item").forEach(el => {
+    el.addEventListener("click", async e => {
+      if (e.target.closest(".profile-actions")) return;
+      const p = state.profiles.find(x => x.id === el.dataset.id);
+      if (p) {
+        fillForm(p);
+        setFormMode("connect");
+        state.activeProfile = p;
+        await api.profilesSetActive(p.id);
+        renderProfiles();
+      }
+    });
+  });
+  profileList.querySelectorAll(".profile-btn.def").forEach(btn => {
+    btn.addEventListener("click", async e => {
+      e.stopPropagation();
+      const profile = state.profiles.find(x => x.id === btn.dataset.id);
+      if (!profile) return;
+      await api.profilesSetActive(profile.id);
+      await loadProfilesFromDisk();
+    });
+  });
+  profileList.querySelectorAll(".profile-btn.edit").forEach(btn => {
+    btn.addEventListener("click", e => {
+      e.stopPropagation();
+      const p = state.profiles.find(x => x.id === btn.dataset.id);
+      if (p) { fillForm(p); state.editingProfileId = p.id; setFormMode("edit"); }
+    });
+  });
+  profileList.querySelectorAll(".profile-btn.del").forEach(btn => {
+    btn.addEventListener("click", async e => {
+      e.stopPropagation();
+      const store = await api.profilesDelete(btn.dataset.id);
+      state.profiles = store.profiles || [];
+      state.activeProfile = store.profiles?.find(p => p.id === store.activeProfileId) || null;
+      renderProfiles();
+      if (state.activeProfile) fillForm(state.activeProfile);
+      else { clearForm(); setFormMode("new"); }
+    });
+  });
+}
+
+function fillForm(p) {
+  $("l-name").value = p.name||""; $("l-url").value = p.url||"";
+  $("l-user").value = p.username||""; $("l-pass").value = p.password||"";
+  $("login-error").textContent = "";
+}
+function clearForm() {
+  $("l-name").value = $("l-url").value = $("l-user").value = $("l-pass").value = "";
+  $("login-error").textContent = "";
+}
+function setFormMode(mode) {
+  state.formMode = mode;
+  $("form-profile-name-wrap").style.display = mode!=="connect"?"block":"none";
+  $("btn-connect").style.display    = mode==="connect"?"flex":"none";
+  $("btn-save-profile").style.display = mode!=="connect"?"flex":"none";
+  $("btn-cancel-form").style.display  = mode!=="connect"&&state.profiles.length?"block":"none";
+}
+
+$("btn-new-profile").addEventListener("click", () => {
+  console.log("[PROFILE] btn-new-profile clicked", { profiles: state.profiles.length, active: state.activeProfile?.id });
+  clearForm(); state.editingProfileId = null; setFormMode("new");
+});
+$("btn-cancel-form").addEventListener("click", () => {
+  console.log("[PROFILE] btn-cancel-form clicked", { active: state.activeProfile?.id, formMode: state.formMode });
+  if (state.activeProfile) { fillForm(state.activeProfile); setFormMode("connect"); } else setFormMode("new");
+});
+$("btn-save-profile").addEventListener("click", async () => {
+  const name=$("l-name").value.trim(), url=$("l-url").value.trim(),
+        user=$("l-user").value.trim(), pass=$("l-pass").value.trim();
+  console.log("[PROFILE] btn-save-profile clicked", { name, url, user, formMode: state.formMode });
+  if (!url||!user||!pass) { $("login-error").textContent="URL, Benutzername und Passwort ausfüllen."; return; }
+  if (state.formMode==="edit"&&state.editingProfileId)
+    await api.profilesUpdate(state.editingProfileId, { name:name||user, url, username:user, password:pass });
+  else
+    await api.profilesAdd({ name:name||user, url, username:user, password:pass });
+  await loadProfilesFromDisk(); setFormMode("connect");
+});
+
+// ── Login ─────────────────────────────────────────────────────────────────────
+
+$("btn-connect").addEventListener("click", async () => {
+  const url = $("l-url").value.trim();
+  const user = $("l-user").value.trim();
+  const pass = $("l-pass").value.trim();
+  console.log("[PROFILE] btn-connect clicked", { url, user });
+
+  if (!url || !user || !pass) {
+    $("login-error").textContent = "Alle Felder ausfüllen.";
+    return;
+  }
+
+  const normalizedUrl = normalizeUrl(url);
+  const profile = { id: "", name: user, url: normalizedUrl, username: user, password: pass };
+  const success = await connectWithProfile(profile, 15000, false);
+  if (!success) return;
+
+  const exists = state.profiles.find(p => normalizeUrl(p.url) === normalizedUrl && p.username === user);
+  if (!exists) {
+    const created = await api.profilesAdd({ name: user, url: normalizedUrl, username: user, password: pass });
+    await api.profilesSetActive(created.id);
+  } else {
+    await api.profilesSetActive(exists.id);
+  }
+  await loadProfilesFromDisk();
+});
+document.querySelectorAll("#login-screen input").forEach(i =>
+  i.addEventListener("keydown", e => { if(e.key==="Enter") $("btn-connect").click(); }));
+
+// ── Navigation ────────────────────────────────────────────────────────────────
+
+document.querySelectorAll(".nav-pill").forEach(btn => {
+  btn.addEventListener("click", async () => {
+    document.querySelectorAll(".nav-pill").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.mode = btn.dataset.view;
+    state.selCat = state.selCatPerMode[state.mode] || null;
+    saveSession();
+    $("search").value = "";
+    // Scroll-Position der Kanalliste zurücksetzen beim Moduswechsel
+    $("ch-list").scrollTop = 0;
+    if (state.mode==="live")   await loadLiveChannels();
+    if (state.mode==="vod")    await loadVOD();
+    if (state.mode==="series") await loadSeries();
+    if (state.mode==="radio")  await loadRadio();
+    // Gespeicherte Kategorie wiederherstellen + zum aktiven Kanal scrollen
+    await restoreCategoryAndScroll();
+  });
+});
+
+// Gespeicherte Kategorie aktivieren + zum spielenden Kanal scrollen
+async function restoreCategoryAndScroll() {
+  // Kategorie wiederherstellen und Kanalliste filtern
+  if (state.selCat) {
+    $("cat-list").querySelectorAll(".cat-item").forEach(el => {
+      const isActive = el.dataset.id === state.selCat;
+      el.classList.toggle("active", isActive);
+      if (isActive) el.scrollIntoView({ block: "nearest" });
+    });
+    state.filtered = state.channels.filter(c => c.category_id === state.selCat);
+    // Gefilterte Liste neu rendern (aus Cache → instant)
+    if (state.mode === "vod") renderVODList(state.filtered, true);
+    else if (state.mode === "series") renderSeriesList(state.filtered, true);
+    else if (state.mode === "radio") renderRadioList(state.filtered, true);
+    else renderChannels(state.filtered, true);
+  }
+  if (state.mode === "series") await maybeOpenActiveSeries();
+  // Zum aktiven Kanal scrollen (Delay für renderChunked)
+  scrollToActiveChannel();
+}
+
+// ── Live TV ───────────────────────────────────────────────────────────────────
+
+async function loadLiveChannels() {
+  console.log("[LOAD] loadLiveChannels");
+  if (state._apiCache.live) {
+    console.log("[LOAD] live: aus Cache");
+    const c = state._apiCache.live;
+    state.categories = c.cats; state.channels = c.streams;
+    state.filtered = state.selCat ? c.streams.filter(ch => ch.category_id === state.selCat) : c.streams;
+    renderCats(c.cats); renderChannels(state.filtered, true);
+    return;
+  }
+  showRenderOverlay("Lade Live-Kanäle…");
+  try {
+    const [cats,streams] = await Promise.all([state.client.getLiveCategories(), state.client.getLiveStreams()]);
+    console.log("[LOAD] live: " + streams.length + " Kanäle geladen");
+    state._apiCache.live = { cats, streams };
+    state.categories=cats; state.channels=streams; state.filtered=streams;
+    renderCats(cats); renderChannels(streams);
+  } catch (err) {
+    $("ch-list").innerHTML='<div class="cat-item" style="color:var(--red);padding:12px">Fehler beim Laden</div>';
+    console.error(err);
+  } finally {
+    hideRenderOverlay();
+  }
+}
+
+function renderCats(cats) {
+  const allCatId = "";
+  const activeCatId = state.selCat || allCatId;
+  $("cat-list").innerHTML =
+    `<div class="cat-item${activeCatId === allCatId ? " active" : ""}" data-id="">Alle (${state.channels.length})</div>` +
+    cats.map(c => `<div class="cat-item${activeCatId === c.category_id ? " active" : ""}" data-id="${c.category_id}">${c.category_name}</div>`).join("");
+
+  $("cat-list").querySelectorAll(".cat-item").forEach(el => {
+    el.addEventListener("click", () => {
+      $("cat-list").querySelectorAll(".cat-item").forEach(x => x.classList.remove("active"));
+      el.classList.add("active");
+      const id = el.dataset.id;
+      state.selCat  = id || null;
+      state.selCatPerMode[state.mode] = state.selCat;
+      saveSession();
+      state.filtered = id ? state.channels.filter(c => c.category_id === id) : state.channels;
+      if (state.mode === "series") renderSeriesList(state.filtered);
+      else if (state.mode === "vod") renderVODList(state.filtered);
+      else if (state.mode === "radio") renderRadioList(state.filtered);
+      else renderChannels(state.filtered);
+      // Nach Render: zum aktuell spielenden Kanal scrollen
+      scrollToActiveChannel();
+      scrollToActiveCategory();
+      scrollToActiveEpgEntry();
+      scrollToActiveSeriesSeason();
+    });
+  });
+}
+
+// Zum aktuell wiedergegebenen Kanal in der Senderliste scrollen
+function scrollToActiveChannel() {
+  setTimeout(() => {
+    const active = $("ch-list").querySelector(".ch-item.active");
+    if (active) active.scrollIntoView({ block: "nearest" });
+  }, 50);
+}
+
+function scrollToActiveCategory() {
+  setTimeout(() => {
+    const activeCat = $("cat-list").querySelector(".cat-item.active");
+    if (activeCat) activeCat.scrollIntoView({ block: "nearest" });
+  }, 50);
+}
+
+function scrollToActiveSeriesSeason() {
+  setTimeout(() => {
+    const container = $("ch-list");
+    if (!container) return;
+    const activeEpisode = container.querySelector(".ch-item.active[data-ep-id]");
+    const activeSeries = container.querySelector(".ch-item.active[data-type='series']");
+    const active = activeEpisode || activeSeries || container.querySelector(".ch-item.active");
+    if (active) active.scrollIntoView({ block: "nearest" });
+  }, 50);
+}
+
+function scrollToActiveEpgEntry() {
+  if (!state.ui.info) return;
+  const container = $("epg-content");
+  if (!container) return;
+  const activeRow = container.querySelector(".epg-active");
+  if (activeRow) activeRow.scrollIntoView({ block: "nearest" });
+}
+
+async function maybeOpenActiveSeries() {
+  if (state.mode !== "series" || !state.selSeriesId || !state.selEpisodeId) return;
+  const series = state.channels.find(c => String(c.series_id) === String(state.selSeriesId));
+  if (!series) return;
+  await openSeries(series, true);
+}
+
+// ── Chunked Rendering: große Listen in Blöcken rendern ohne UI zu blockieren ─
+
+async function renderChunked(container, items, buildItem, chunkSize = 80, instant = false) {
+  container.innerHTML = "";
+  const taskId = ++state._renderTaskId;
+
+  // Overlay nur bei großen Listen anzeigen (> 500 Items)
+  const showOverlay = items.length > 500;
+  if (showOverlay) showRenderOverlay("Lade Liste…");
+
+  for (let i = 0; i < items.length; i += chunkSize) {
+    // Abbrechen, wenn ein neuer Render-Task gestartet wurde
+    if (taskId !== state._renderTaskId) {
+      if (showOverlay) hideRenderOverlay();
+      return;
+    }
+
+    const chunk = items.slice(i, i + chunkSize);
+    const frag = document.createDocumentFragment();
+    const div = document.createElement("div");
+    div.innerHTML = chunk.map((item, idx) => buildItem(item, i + idx)).join("");
+    while (div.firstChild) frag.appendChild(div.firstChild);
+    container.appendChild(frag);
+
+    // UI atmen lassen — mit setTimeout für bessere Responsivität
+    if (!instant && i + chunkSize < items.length) {
+      await new Promise(resolve => setTimeout(resolve, 1));
+    }
+  }
+
+  if (showOverlay) hideRenderOverlay();
+}
+
+
+function renderChannels(channels, cached = false) {
+  const cl=$("ch-list");
+  if(!channels.length){cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Kanäle</div>';return;}
+  renderChunked(cl, channels, (ch, i) => {
+    const abbr=ch.name.replace(/[^A-Z0-9]/gi,"").slice(0,3).toUpperCase()||"CH";
+    const hue=(ch.stream_id*47)%360;
+    const isPlaying = state.selCh === ch.stream_id;
+    return `<div class="ch-item has-num${isPlaying?" active":""}" data-idx="${i}">
+      <span class="ch-num">${isPlaying ? "▶" : ch.num}</span>
+      ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
+      <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now">${ch.epg_channel_id||"Live"}</div></div>
+      <div class="live-dot"></div>
+    </div>`;
+  }, 200, cached).then(() => {
+    cl.querySelectorAll(".ch-item").forEach(el=>el.addEventListener("click",()=>selectChannel(state.filtered[+el.dataset.idx])));
+  });
+}
+
+async function selectChannel(ch) {
+  renderVODInfoPanel(null);
+  state.selSeriesId = null;
+  state.selEpisodeId = null;
+  state.selCh = ch.stream_id;
+  state.currentEpgChannelId = ch.epg_channel_id || ch.name || null;
+  saveSession();
+  $("overlay-title").textContent = ch.name; $("overlay-sub").textContent = "Startet…";
+  $("ch-list").querySelectorAll(".ch-item").forEach(el => el.classList.remove("active"));
+  const idx = state.filtered.findIndex(c => c.stream_id === ch.stream_id);
+  $("ch-list").querySelectorAll(".ch-item")[idx]?.classList.add("active");
+  $("inf-codec").textContent = "H.264 / NV12"; $("inf-audio").textContent = "AAC";
+  $("inf-proto").textContent = "Auto"; $("inf-gpu").textContent = "DXVA2 / VAAPI";
+  $("inf-profile").textContent = "–";
+  $("inf-mpv").textContent = "–";
+  $("inf-fmt").textContent = "–";
+  loadEPG(ch.stream_id);
+  const url=state.client.liveUrl(ch.stream_id);
+  state.lastPlayInfo = { url, title: ch.name };
+  console.log("[SELECT] channel:", ch.name);
+  api.play(url, ch.name).catch(err => console.error("[PLAY ERROR]", err));
+}
+
+// ── EPG ───────────────────────────────────────────────────────────────────────
+
+const epgStore = new Map();
+let _epgStoreReady = false;
+let _epgChannelId = null;
+let _epgStreamId = null;
+let _epgEntries = [];     // Gespeicherte EPG-Daten für Live-Update
+let _epgTimer = null;     // Periodischer Timer für aktive-Zeile-Update
+
+function parseXMLTVTime(s) {
+  if (!s) return 0;
+  const m = s.trim().match(/^([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})(?:([+-])([0-9]{2})([0-9]{2})?|Z)?$/i);
+  if (!m) return 0;
+  const year = parseInt(m[1], 10);
+  const month = parseInt(m[2], 10) - 1;
+  const day = parseInt(m[3], 10);
+  const hour = parseInt(m[4], 10);
+  const minute = parseInt(m[5], 10);
+  const second = parseInt(m[6], 10);
+  const sign = m[7];
+  const tzHour = m[8] ? parseInt(m[8], 10) : 0;
+  const tzMin = m[9] ? parseInt(m[9], 10) : 0;
+  const utcMs = Date.UTC(year, month, day, hour, minute, second);
+  if (!Number.isFinite(utcMs)) return 0;
+  if (!sign) return Math.floor(utcMs / 1000);
+  const offsetMinutes = tzHour * 60 + tzMin;
+  const correctedMs = utcMs + (sign === "+" ? -offsetMinutes : offsetMinutes) * 60000;
+  return Number.isFinite(correctedMs) ? Math.floor(correctedMs / 1000) : 0;
+}
+
+function parseXMLTV(xmlString) {
+  const result = new Map();
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(xmlString, "text/xml");
+  const progs = doc.querySelectorAll("programme");
+  epgLog("[EPG-STORE] " + progs.length + " <programme> Elemente");
+  progs.forEach(p => {
+    const ch = p.getAttribute("channel") || "";
+    const start = parseXMLTVTime(p.getAttribute("start") || "");
+    const stop = parseXMLTVTime(p.getAttribute("stop") || "");
+    const title = p.querySelector("title")?.textContent || "";
+    const desc = p.querySelector("desc")?.textContent || "";
+    const imdbId = p.querySelector("imdb, imdb_id, imdbid")?.textContent || "";
+    const imdbRating = p.querySelector("imdb_rating, rating")?.textContent || "";
+    const imdbUrl = p.querySelector("imdb_url, imdburl, imdb_link")?.textContent || "";
+    const genre = p.querySelector("genre")?.textContent || "";
+    const year = p.querySelector("year, releasedate")?.textContent || "";
+    if (!ch || !start) return;
+    if (!result.has(ch)) result.set(ch, []);
+    result.get(ch).push({ start, stop, title, description: desc, imdb_id: imdbId, imdb_rating: imdbRating, imdb_url: imdbUrl, genre, year });
+  });
+  result.forEach(entries => entries.sort((a, b) => a.start - b.start));
+  return result;
+}
+
+function parseAPIEpg(listings) {
+  const result = new Map();
+  listings.forEach(e => {
+    const ch = e.channel_id || "";
+    const start = +e.start_timestamp || 0;
+    const stop = +e.stop_timestamp || 0;
+    const title = e.title ? XtreamClient.decodeEPG(e.title) : "";
+    const desc = e.description ? XtreamClient.decodeEPG(e.description) : "";
+    const imdbId = e.imdb_id || e.imdbid || e.imdb || e.imdbID || e.imdbId || "";
+    const imdbRating = e.imdb_rating || e.imdbRating || e.imdb_score || e.rating || "";
+    const imdbUrl = e.imdb_url || e.imdburl || e.imdb_link || "";
+    const genre = e.genre || e.category || "";
+    const year = e.release_year || e.releasedate || e.year || "";
+    if (!ch || !start) return;
+    if (!result.has(ch)) result.set(ch, []);
+    result.get(ch).push({ start, stop, title, description: desc, imdb_id: imdbId, imdb_rating: imdbRating, imdb_url: imdbUrl, genre, year });
+  });
+  result.forEach(entries => entries.sort((a, b) => a.start - b.start));
+  return result;
+}
+
+function renderEpgImdbMeta(entry) {
+  const parts = [];
+  const imdbRating = entry.imdb_rating || entry.rating || "";
+  const imdbId = entry.imdb_id || entry.imdb || "";
+  const year = entry.year || entry.releasedate || "";
+  if (imdbRating && !isNaN(Number(imdbRating))) {
+    parts.push(`IMDb ${Number(imdbRating).toFixed(1)}`);
+  }
+  if (year) {
+    const y = String(year).match(/\d{4}/);
+    if (y) parts.push(y[0]);
+  }
+  if (imdbId) {
+    const id = String(imdbId).trim();
+    if (id) parts.push(`<a href="https://www.imdb.com/title/${encodeURIComponent(id)}" target="_blank" rel="noreferrer">${id}</a>`);
+  }
+  if (!parts.length) return "";
+  return `<div class="epg-meta">${parts.join(" · ")}</div>`;
+}
+
+function mergeEPGMaps(apiMap, xmltvMap) {
+  const merged = new Map();
+  const allChannels = new Set([...apiMap.keys(), ...xmltvMap.keys()]);
+  allChannels.forEach(ch => {
+    const apiEntries = apiMap.get(ch) || [];
+    const xmlEntries = xmltvMap.get(ch) || [];
+    const byStart = new Map();
+    apiEntries.forEach(e => byStart.set(e.start, e));
+    xmlEntries.forEach(e => { if (!byStart.has(e.start)) byStart.set(e.start, e); });
+    merged.set(ch, [...byStart.values()].sort((a, b) => a.start - b.start));
+  });
+  return merged;
+}
+
+async function initEPGStore() {
+  if (!state.client) return;
+  epgLog("[EPG-STORE] Initialisierung…");
+  _epgStoreReady = false;
+  let apiMap = new Map();
+  let xmltvMap = new Map();
+
+  try {
+    epgLog("[EPG-STORE] Lade XMLTV…");
+    if (typeof state.client.fetchXMLTV === "function") {
+      const xml = await state.client.fetchXMLTV();
+      xmltvMap = parseXMLTV(xml);
+    } else {
+      const fullEntries = await state.client.getFullXMLTV();
+      if (Array.isArray(fullEntries)) {
+        fullEntries.forEach(e => {
+          const ch = e.channel || "";
+          if (!ch) return;
+          const start = +e.start_timestamp || 0;
+          const stop = +e.stop_timestamp || 0;
+          const title = e.title ? XtreamClient.decodeEPG(e.title) : "";
+          const desc = e.description ? XtreamClient.decodeEPG(e.description) : "";
+          if (!start) return;
+          if (!xmltvMap.has(ch)) xmltvMap.set(ch, []);
+          xmltvMap.get(ch).push({ start, stop, title, description: desc });
+        });
+        xmltvMap.forEach(entries => entries.sort((a, b) => a.start - b.start));
+      }
+    }
+    epgLog("[EPG-STORE] XMLTV Kanäle: " + xmltvMap.size);
+  } catch (err) {
+    epgLog("[EPG-STORE] XMLTV-Fehler: " + (err.message || err));
+  }
+
+  try {
+    epgLog("[EPG-STORE] Lade EPG API…");
+    const listings = await state.client.getEPG(1, 50);
+    if (Array.isArray(listings) && listings.length) apiMap = parseAPIEpg(listings);
+    epgLog("[EPG-STORE] API Kanal-Einträge: " + apiMap.size);
+  } catch (err) {
+    epgLog("[EPG-STORE] API-Fehler: " + (err.message || err));
+  }
+
+  const merged = mergeEPGMaps(apiMap, xmltvMap);
+  epgStore.clear();
+  merged.forEach((entries, ch) => epgStore.set(ch, entries));
+  _epgStoreReady = true;
+  epgLog("[EPG-STORE] Fertig: " + epgStore.size + " Kanaleinträge empfangen und zusammengeführt");
+
+  if (_epgStreamId && _epgChannelId) {
+    epgLog("[EPG-STORE] Auto-Reload EPG für " + _epgChannelId);
+    loadEPG(_epgStreamId);
+  }
+}
+
+function getEPGForChannel(channelId) {
+  if (!channelId || !_epgStoreReady) return [];
+  if (epgStore.has(channelId)) return epgStore.get(channelId);
+  const lower = channelId.toLowerCase();
+  for (const [key, val] of epgStore) {
+    if (key.toLowerCase() === lower) return val;
+  }
+  return [];
+}
+
+async function loadEPG(streamId) {
+  _epgStreamId = streamId;
+  _epgChannelId = state.currentEpgChannelId || null;
+  const container = $("epg-content");
+  container.innerHTML = '<div class="epg-placeholder">EPG lädt…</div>';
+  epgLog("[EPG] Lade EPG für Stream " + streamId + " (channelId=" + _epgChannelId + ")");
+  try {
+    if (_epgStoreReady && _epgChannelId) {
+      const storeEntries = getEPGForChannel(_epgChannelId);
+      if (storeEntries.length) {
+        epgLog("[EPG-STORE] Hit: " + storeEntries.length + " Einträge für " + _epgChannelId);
+        _epgEntries = storeEntries;
+        renderEPGEntries(container);
+        startEPGTimer();
+        return;
+      }
+    }
+    const shortEpgUrl = new URL(`${state.client.base}/player_api.php`);
+    shortEpgUrl.searchParams.set("action", "get_short_epg");
+    shortEpgUrl.searchParams.set("stream_id", String(streamId));
+    shortEpgUrl.searchParams.set("limit", "50");
+    shortEpgUrl.searchParams.set("username", state.client.user);
+    shortEpgUrl.searchParams.set("password", state.client.pass);
+    epgLog("[EPG] short_epg URL: " + shortEpgUrl.toString());
+
+    const entries = await state.client.getEPG(streamId, 50);
+    epgLog("[EPG] " + entries.length + " Einträge empfangen");
+    _epgEntries = entries;
+    if (!entries.length) {
+      container.innerHTML = '<div class="epg-placeholder">Kein EPG verfügbar</div>';
+      epgLog("[EPG] Keine Einträge");
+      return;
+    }
+    const activeFound = renderEPGEntries(container);
+
+
+    function channelMatch(shortId, xmltvChannel) {
+    if (!shortId || !xmltvChannel) return false;
+      return (xmltvChannel === shortId || xmltvChannel.includes(shortId) || shortId.includes(xmltvChannel));
+    } 
+    
+    // Lade vollständige XMLTV IM HINTERGRUND (ergänzend), selbst wenn ein aktiver Eintrag gefunden wurde.
+    (async () => {
+      try {
+        const xmltvUrl = new URL(`${state.client.base}/xmltv.php`);
+        xmltvUrl.searchParams.set("username", state.client.user);
+        xmltvUrl.searchParams.set("password", state.client.pass);
+        epgLog("[XMLTV] URL: " + xmltvUrl.toString());
+
+        const fullEntries = await state.client.getFullXMLTV(streamId);
+        if (_epgStreamId !== streamId) {
+          epgLog("[XMLTV] Stream changed while XMLTV geladen, Ignoriere Ergebnis", { streamId, active: _epgStreamId });
+        } else if (fullEntries.length === 0) {
+          epgLog("[XMLTV] XMLTV hat keine neuen Einträge geliefert");
+        } else {
+          // Merge short_epg + full_xmltv; full wins (mehr Daten / Korrekturen)
+          const map = new Map();
+          const keyFor = e => `${e.start_timestamp}|${e.stop_timestamp}`;
+          for (const entry of _epgEntries) {
+            map.set(keyFor(entry), entry);
+          }
+          const shortChannelFromEpg = (_epgEntries.find(e => e.channel_id || e.epg_channel_id) || {}).channel_id || (_epgEntries.find(e => e.channel_id || e.epg_channel_id) || {}).epg_channel_id || null;
+          const channelId = shortChannelFromEpg ? String(shortChannelFromEpg).trim() : (state.currentEpgChannelId ? String(state.currentEpgChannelId).trim() : null);
+          const maybeChannel = channelId ? channelId.toLowerCase() : null;
+          const match =  channelMatch(maybeChannel, _epgChannelId);
+            epgLog('[EPG] channelMatch=' + match + " (shortId=\"" + maybeChannel + "\", xmltvChannel=\"" + _epgChannelId + "\")" );
+
+          let filteredFull = fullEntries;
+          if (maybeChannel) {
+            filteredFull = fullEntries.filter(e => {
+              if (!e.channel) return false;
+              const c = String(e.channel).trim().toLowerCase();
+              if (c === maybeChannel) return true;
+              if (c.includes(maybeChannel) || maybeChannel.includes(c)) return true;
+              const normalise = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+              if (normalise(c).includes(normalise(maybeChannel)) || normalise(maybeChannel).includes(normalise(c)))
+                { 
+                  epgLog('[EPG] channelMatch (normalised)=' + true + " (shortId=\"" + normalise(maybeChannel) + "\", xmltvChannel=\"" + normalise(c) + "\")" );
+                  return true; 
+                }
+              return false;
+            });
+            if (!filteredFull.length) {
+              //epgLog('[EPG] Kein Kanal-Match, verwende alle XMLTV-Einträge als Fallback');
+              filteredFull = fullEntries;
+            }
+          }
+
+          epgLog('[XMLTV]  gefiltert, ' + filteredFull.length +' zusätzliche Einträge gefunden für Kanal "' + maybeChannel + '"');
+          for (const entry of filteredFull) {
+            map.set(keyFor(entry), entry);
+          }
+          const merged = Array.from(map.values()).sort((a, b) => a.start_timestamp - b.start_timestamp);
+          _epgEntries = merged;
+          renderEPGEntries(container);
+          epgLog('[EPG-STORE] short_epg + XMLTV gemerged, Gesamt-Einträge: ' + merged.length);
+        }
+      } catch (err) {
+        epgLog("[XMLTV] XMLTV: " + (err.message || err));
+      }
+    })();
+    
+    startEPGTimer();
+    if (activeFound) {
+      epgLog("[EPG] Rendering abgeschlossen");
+    } else {
+      epgLog("[EPG] Waiting for XMLTV fallback im Hintergrund…");
+    }
+  } catch (err) {
+    epgLog("[EPG] Fehler: " + (err.message || err));
+    container.innerHTML = '<div class="epg-placeholder">EPG nicht verfügbar</div>';
+  }
+}
+
+function renderEPGEntries(container) {
+  const now = Date.now() / 1000;
+  let activeFound = false;
+  container.innerHTML = _epgEntries.map((e, idx) => {
+    const title = XtreamClient.decodeEPG(e.title);
+    const desc = XtreamClient.decodeEPG(e.description);
+    const startTs = +e.start_timestamp;
+    const endTs = +e.stop_timestamp || (startTs + 3600);
+    const time = new Date(startTs * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    const endTime = new Date(endTs * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    const isActive = now >= startTs && now < endTs;
+    const imdbMeta = renderEpgImdbMeta(e);
+    if (isActive) activeFound = true;
+    return `<div class="epg-row${isActive ? " epg-active" : ""}" data-start="${startTs}" data-end="${endTs}">
+      <div class="epg-time">${time}–${endTime}</div>
+      <div class="epg-body">
+        <div class="epg-title">${isActive ? "▶ " : ""}${title}</div>
+        ${imdbMeta}
+        ${desc ? `<div class="epg-desc">${desc.slice(0, 150)}${desc.length > 150 ? "…" : ""}</div>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+  const activeRow = container.querySelector(".epg-active");
+  if (activeRow) activeRow.scrollIntoView({ block: "nearest" });
+  return activeFound;
+}
+
+// Alle 30s die aktive EPG-Zeile aktualisieren (ohne Neuladen)
+function startEPGTimer() {
+  stopEPGTimer();
+  _epgTimer = setInterval(() => {
+    const container = $("epg-content");
+    if (!container || !_epgEntries.length) return;
+    const now = Date.now() / 1000;
+    const rows = container.querySelectorAll(".epg-row");
+    rows.forEach(row => {
+      const start = +row.dataset.start;
+      const end = +row.dataset.end;
+      const wasActive = row.classList.contains("epg-active");
+      const isActive = now >= start && now < end;
+      if (wasActive !== isActive) {
+        row.classList.toggle("epg-active", isActive);
+        const titleEl = row.querySelector(".epg-title");
+        if (titleEl) {
+          if (isActive) titleEl.textContent = "▶ " + titleEl.textContent;
+          else titleEl.textContent = titleEl.textContent.replace(/^▶ /, "");
+        }
+      }
+    });
+  }, 30000);
+}
+
+function stopEPGTimer() {
+  if (_epgTimer) { clearInterval(_epgTimer); _epgTimer = null; }
+}
+
+// EPG Refresh Button
+$("btn-epg-refresh").addEventListener("click", () => {
+  console.log("[EPG] Refresh");
+  epgLog("[EPG] Manueller Refresh");
+  if (_epgStreamId) loadEPG(_epgStreamId);
+});
+
+// ── VOD ───────────────────────────────────────────────────────────────────────
+
+async function loadVOD() {
+  console.log("[LOAD] loadVOD");
+  if (state._apiCache.vod) {
+    console.log("[LOAD] vod: aus Cache");
+    const c = state._apiCache.vod;
+    state.categories = c.cats; state.channels = c.streams;
+    state.filtered = state.selCat ? c.streams.filter(ch => ch.category_id === state.selCat) : c.streams;
+    renderCats(c.cats); renderVODList(state.filtered, true);
+    return;
+  }
+  showRenderOverlay("Lade VOD…");
+  try {
+    const [cats,streams]=await Promise.all([state.client.getVODCategories(),state.client.getVODStreams()]);
+    console.log("[LOAD] vod: " + streams.length + " Filme geladen");
+    state._apiCache.vod = { cats, streams };
+    state.categories=cats; state.channels=streams; state.filtered=streams;
+    renderCats(cats); renderVODList(streams);
+  } catch (err) {
+    $("ch-list").innerHTML='<div class="cat-item" style="color:var(--red);padding:12px">Fehler beim Laden</div>';
+    console.error(err);
+  } finally {
+    hideRenderOverlay();
+  }
+}
+
+function getVodRatingLabel(v) {
+  const rating = Number(v.rating);
+  const rating5 = Number(v.rating_5based);
+  if (Number.isFinite(rating) && rating > 0) {
+    return `IMDb ${rating.toFixed(1)} ★`;
+  }
+  if (Number.isFinite(rating5) && rating5 > 0) {
+    return `${rating5} ★`;
+  }
+  return "–";
+}
+
+function resetStreamInfoFields() {
+  $("inf-codec").textContent = "–";
+  $("inf-audio").textContent = "–";
+  $("inf-gpu").textContent = "–";
+  $("inf-proto").textContent = "–";
+  $("inf-profile").textContent = "–";
+  $("inf-mpv").textContent = "–";
+  $("inf-fmt").textContent = "–";
+}
+
+function normalizeVodInfoResponse(vodInfo) {
+  if (!vodInfo || typeof vodInfo !== "object") return null;
+  const candidate = vodInfo.info || vodInfo.movie_info || vodInfo.movie || vodInfo.data || vodInfo;
+  if (Array.isArray(candidate) && candidate.length > 0) return candidate[0];
+  if (typeof candidate === "object") return candidate;
+  return null;
+}
+
+function getVodInfoValue(info, keys, fallbackSources = []) {
+  if (!info || typeof info !== "object") return undefined;
+  const sources = [info, ...fallbackSources].filter(src => src && typeof src === "object");
+  for (const source of sources) {
+    const lowerKeys = Object.keys(source).reduce((map, k) => {
+      map[k.toLowerCase()] = source[k];
+      return map;
+    }, {});
+    for (const key of keys) {
+      if (source[key] !== undefined && source[key] !== null && source[key] !== "") {
+        return source[key];
+      }
+      const lower = lowerKeys[key.toLowerCase()];
+      if (lower !== undefined && lower !== null && lower !== "") {
+        return lower;
+      }
+    }
+  }
+  return undefined;
+}
+
+function normalizeFrameRate(value) {
+  if (typeof value === "number") return value;
+  if (!value || typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  const frac = trimmed.match(/^([0-9]+(?:\.[0-9]+)?)\s*[\/:]\s*([0-9]+(?:\.[0-9]+)?)$/);
+  if (frac) {
+    const num = Number(frac[1]);
+    const den = Number(frac[2]);
+    if (Number.isFinite(num) && Number.isFinite(den) && den !== 0) {
+      return num / den;
+    }
+  }
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function formatFrameRate(value) {
+  const fps = normalizeFrameRate(value);
+  if (fps === undefined || Number.isNaN(fps)) return "–";
+  if (Math.abs(fps - Math.round(fps)) < 0.01) return String(Math.round(fps));
+  return fps.toFixed(2).replace(/\.00$/, "");
+}
+
+function renderStreamInfoPanel(data) {
+  const panel = $("panel-stream-info");
+  if (!panel) return;
+  let block = panel.querySelector(".vod-info-block");
+  if (!block) {
+    block = document.createElement("div");
+    block.className = "vod-info-block";
+    panel.insertBefore(block, panel.firstChild);
+  }
+  debugLog("[STREAM] raw response: " + JSON.stringify(data));
+  if (!data) {
+    resetStreamInfoFields();
+    block.innerHTML = "";
+    block.classList.add("hidden");
+    return;
+  }
+  const info = normalizeVodInfoResponse(data);
+  if (!info) {
+    resetStreamInfoFields();
+    block.innerHTML = "";
+    block.classList.add("hidden");
+    return;
+  }
+  const episodeInfo = data && data.episodes ? findEpisodeFromSeriesInfo(data, state.selEpisodeId) || findFirstEpisodeInSeries(data) : null;
+  const movieData = data.movie_data || data.movieData || data.movie_data || null;
+  debugLog("[STREAM] normalized info keys: " + Object.keys(info).join(", ") + (episodeInfo ? `, selected_episode=${episodeInfo.id || episodeInfo.episode_num || "unknown"}` : "") + (movieData ? ", movie_data" : ""));
+  const title = getVodInfoValue(info, ["name", "name_o", "title", "movie_name"], [movieData]) || state.lastPlayInfo?.title || "";
+  const rating = Number(getVodInfoValue(info, ["rating", "imdb_rating", "vote_average"], [movieData]));
+  const year = String(getVodInfoValue(info, ["releasedate", "year"], [movieData]) || "").match(/\d{4}/)?.[0] || "";
+  const genre = getVodInfoValue(info, ["genre", "category"], [movieData]) || "";
+  const plot = getVodInfoValue(info, ["plot", "description"], [movieData]) || "";
+  const director = getVodInfoValue(info, ["director"], [movieData]) || "";
+  const actors = getVodInfoValue(info, ["actors", "cast"], [movieData]) || "";
+  const imdbId = getVodInfoValue(info, ["imdb_id", "imdb"], [movieData]) || "";
+  const imdbLink = imdbId ? `<a href="https://www.imdb.com/title/${encodeURIComponent(imdbId)}" target="_blank" rel="noreferrer">${_escapeHtml(imdbId)}</a>` : "";
+  const parts = [];
+  if (rating !== null) parts.push(`IMDb ${rating.toFixed(1)}`);
+  if (year) parts.push(year);
+  if (genre) parts.push(_escapeHtml(genre));
+  if (imdbLink) parts.push(imdbLink);
+  block.classList.remove("hidden");
+  const codec = getVodInfoValue(info, ["codec_name", "codec", "video_codec", "codec_long_name"], [episodeInfo?.info, info.video, info.audio, movieData]);
+  const audio = getVodInfoValue(info, ["codec_name", "audio_codec", "audio_codec_name", "codec"], [episodeInfo?.info, info.audio, info.video, movieData]);
+  const proto = getVodInfoValue(data, ["container_extension", "container", "format_name"], [episodeInfo, info, movieData])
+    || getVodInfoValue(movieData, ["container_extension", "container", "format_name"]);
+  const width = getVodInfoValue(info, ["width"], [episodeInfo?.info, info.video, movieData]);
+  const height = getVodInfoValue(info, ["height"], [episodeInfo?.info, info.video, movieData]);
+  const resolution = width && height ? `${width}x${height}` : getVodInfoValue(info, ["resolution"], [episodeInfo?.info, info.video, movieData]) || "–";
+  const framerate = getVodInfoValue(info, ["avg_frame_rate", "frame_rate", "fps"], [episodeInfo?.info, info.video, info.audio, movieData]);
+  const sampleRate = getVodInfoValue(info, ["sample_rate", "audio_sample_rate"], [episodeInfo?.info, info.audio, movieData]);
+
+  const codecValue = codec ? String(codec) : "–";
+  const audioValue = audio ? String(audio) : "–";
+  const protoValue = proto ? String(proto).toUpperCase() : "–";
+  const profileValue = resolution ? String(resolution) : "–";
+  const mpvValue = framerate ? formatFrameRate(framerate) : "–";
+  const fmtValue = sampleRate ? String(sampleRate) : "–";
+
+  $("inf-codec").textContent = codecValue;
+  $("inf-audio").textContent = audioValue;
+  $("inf-proto").textContent = protoValue;
+  $("inf-profile").textContent = profileValue;
+  $("inf-mpv").textContent = mpvValue;
+  $("inf-fmt").textContent = fmtValue;
+
+  debugLog(`VOD fields: codec=${codecValue}, audio=${audioValue}, proto=${protoValue}, resolution=${profileValue}, framerate=${mpvValue}, sample_rate=${fmtValue}`);
+
+  block.innerHTML = `
+    <div class="vod-info-title">${_escapeHtml(title)}</div>
+    ${parts.length ? `<div class="vod-info-meta">${parts.join(" · ")}</div>` : ""}
+    ${plot ? `<div class="vod-info-plot">${_escapeHtml(plot)}</div>` : ""}
+    ${director ? `<div class="vod-info-field"><strong>Regie:</strong> ${_escapeHtml(director)}</div>` : ""}
+    ${actors ? `<div class="vod-info-field"><strong>Schauspieler:</strong> ${_escapeHtml(actors)}</div>` : ""}
+  `;
+
+  if (!panel.classList.contains("hidden")) {
+    requestAnimationFrame(() => {
+      block.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+}
+
+function renderVODInfoPanel(vodInfo) {
+  renderStreamInfoPanel(vodInfo);
+}
+
+function renderSeriesInfoPanel(seriesInfo, episodeInfo = null) {
+  if (!episodeInfo && state.selEpisodeId) {
+    episodeInfo = findEpisodeFromSeriesInfo(seriesInfo, state.selEpisodeId);
+  }
+  if (episodeInfo && typeof episodeInfo === "object") {
+    renderStreamInfoPanel(episodeInfo);
+    return;
+  }
+  renderStreamInfoPanel(seriesInfo);
+}
+
+function findEpisodeFromSeriesInfo(seriesInfo, episodeId) {
+  if (!seriesInfo || typeof seriesInfo !== "object" || !seriesInfo.episodes) return null;
+  const episodes = seriesInfo.episodes;
+  const seasons = Object.keys(episodes);
+  for (const season of seasons) {
+    const seasonEpisodes = episodes[season];
+    if (!Array.isArray(seasonEpisodes)) continue;
+    const episode = seasonEpisodes.find(ep => String(ep.id) === String(episodeId));
+    if (episode) return episode;
+  }
+  return null;
+}
+
+function findFirstEpisodeInSeries(seriesInfo) {
+  if (!seriesInfo || typeof seriesInfo !== "object" || !seriesInfo.episodes) return null;
+  const seasons = Object.keys(seriesInfo.episodes).sort((a, b) => Number(a) - Number(b));
+  for (const season of seasons) {
+    const seasonEpisodes = seriesInfo.episodes[season];
+    if (!Array.isArray(seasonEpisodes) || seasonEpisodes.length === 0) continue;
+    return seasonEpisodes[0];
+  }
+  return null;
+}
+
+function renderVODList(items, cached = false) {
+  const cl=$("ch-list");
+  if(!items.length){cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Filme</div>';return;}
+  renderChunked(cl, items, (v, i) => {
+    const hue=(v.stream_id*83)%360;
+    const coverUrl = v.stream_icon || v.cover || "";
+    const activeClass = state.selCh === v.stream_id ? " active" : "";
+    const ratingLabel = getVodRatingLabel(v);
+    return `<div class="ch-item vod-item${activeClass}" data-idx="${i}">
+      ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, v.name.slice(0,3).toUpperCase(), "vod-icon")}
+      <div class="ch-info"><div class="ch-name">${v.name}</div><div class="ch-now">${v.container_extension?.toUpperCase()||"VOD"} · ${ratingLabel}</div></div>
+    </div>`;
+  }, 200, cached).then(() => {
+    cl.querySelectorAll(".ch-item").forEach(el=>{
+      el.addEventListener("click",async()=>{
+        const v=state.filtered[+el.dataset.idx];
+        cl.querySelectorAll(".ch-item").forEach(x=>x.classList.remove("active"));
+        el.classList.add("active");
+        state.selCh = v.stream_id; saveSession();
+        const url=state.client.vodUrl(v.stream_id,v.container_extension||"mp4");
+        state.lastPlayInfo = { url, title: v.name };
+        $("overlay-title").textContent=v.name;
+        console.log("[SELECT] vod:", v.name);
+        renderVODInfoPanel(null);
+        try {
+          const vodInfo = await state.client.getVODInfo(v.stream_id);
+          console.log("[VOD] get_vod_info response:", vodInfo);
+          renderVODInfoPanel(vodInfo);
+        } catch (err) {
+          console.warn("[VOD] get_vod_info failed", err);
+          renderVODInfoPanel(null);
+        }
+        api.play(url,v.name).catch(err => console.error("[PLAY ERROR]", err));
+      });
+    });
+  });
+}
+
+// ── Serien ────────────────────────────────────────────────────────────────────
+
+async function loadSeries() {
+  console.log("[LOAD] loadSeries");
+  if (state._apiCache.series) {
+    console.log("[LOAD] series: aus Cache");
+    const c = state._apiCache.series;
+    state.categories = c.cats; state.channels = c.streams;
+    state.filtered = state.selCat ? c.streams.filter(ch => ch.category_id === state.selCat) : c.streams;
+    renderCats(c.cats); renderSeriesList(state.filtered, true);
+    return;
+  }
+  showRenderOverlay("Lade Serien…");
+  try {
+    const [cats,series]=await Promise.all([state.client.getSeriesCategories(),state.client.getSeries()]);
+    console.log("[LOAD] series: " + series.length + " Serien geladen");
+    state._apiCache.series = { cats, streams: series };
+    state.categories=cats; state.channels=series; state.filtered=series;
+    renderCats(cats); renderSeriesList(series);
+  } catch (err) {
+    $("ch-list").innerHTML='<div class="cat-item" style="color:var(--red);padding:12px">Fehler beim Laden</div>';
+    console.error(err);
+  } finally {
+    hideRenderOverlay();
+  }
+}
+
+function renderSeriesList(items, cached = false) {
+  const cl=$("ch-list");
+  if(!items.length){cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Serien</div>';return;}
+  renderChunked(cl, items, (s, i) => {
+    const hue=(s.series_id*61)%360;
+    const coverUrl = s.cover || s.stream_icon || "";
+    const isPlaying = state.selEpisodeId && String(state.selSeriesId) === String(s.series_id);
+    const activeClass = isPlaying ? " active" : "";
+    return `<div class="ch-item vod-item${activeClass}" data-idx="${i}" data-type="series">
+      ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, s.name.slice(0,3).toUpperCase(), "vod-icon")}
+      <div class="ch-info"><div class="ch-name">${s.name}</div><div class="ch-now">${s.genre||"Serie"} · ${s.rating||"–"} ★</div></div>
+      <span style="color:var(--text2);font-size:11px;padding-right:4px">${isPlaying ? "▶" : ""}</span>
+    </div>`;
+  }, 200, cached).then(() => {
+    cl.querySelectorAll(".ch-item[data-type='series']").forEach(el=>
+      el.addEventListener("click",()=>{
+        cl.querySelectorAll(".ch-item[data-type='series']").forEach(x=>x.classList.remove("active"));
+        el.classList.add("active");
+        openSeries(state.filtered[+el.dataset.idx]);
+      }));
+    scrollToActiveSeriesSeason();
+  });
+}
+
+async function openSeries(series, preserveEpisodeId = false) {
+  // Setze den ausgewählten Serie-State und persistiere
+  const prevSeriesId = state.selSeriesId;
+  state.selSeriesId = String(series.series_id);
+  if (!preserveEpisodeId) {
+    state.selEpisodeId = null;
+  }
+  saveSession();
+
+  // Setze den Overlay-Titel auf den Seriennamen
+  $("overlay-title").textContent=series.name;
+  const cl=$("ch-list");
+  // Zeige Lade-Status an
+  cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Lade Staffeln…</div>';
+  try {
+    const infoUrl = `${state.client.base}/player_api.php?action=get_series_info&series_id=${encodeURIComponent(series.series_id)}&username=${encodeURIComponent(state.client.user)}&password=${encodeURIComponent(state.client.pass)}`;
+    console.log("[SERIES] Lade Serieninfos URL:", infoUrl);
+    // Lade Serieninformationen von der API
+    const info = await state.client.getSeriesInfo(series.series_id);
+    state.currentSeriesInfo = info;
+    // Sicherstellen, dass info und episodes existieren, um UI-Crash zu vermeiden
+    if (!info || !info.episodes) {
+      cl.innerHTML='<div class="cat-item" style="color:var(--red);padding:12px">Fehler: Ungültige Serien-Daten</div>';
+      return;
+    }
+    const episodes=info.episodes;
+    const seasons=Object.keys(episodes).sort((a,b)=>+a-+b);
+    if(!seasons.length){
+      cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Episoden</div>';
+      renderSeriesInfoPanel(info);
+      return;
+    }
+    let html=`<div class="ch-item" id="btn-back-series" style="color:var(--acc);border-left:2px solid var(--acc)">
+      <div class="ch-info"><div class="ch-name">← Zurück</div></div></div>`;
+    seasons.forEach(season=>{
+      html+=`<div class="cat-item" style="color:var(--text1);font-size:11px;padding:8px 14px 4px;pointer-events:none">Staffel ${season}</div>`;
+      // Überprüfe, ob episodes[season] ein Array ist, um Fehler zu vermeiden
+      const seasonEpisodes = episodes[season];
+      if (Array.isArray(seasonEpisodes)) {
+        seasonEpisodes.forEach(ep=>{
+          // Sicherstellen, dass ep die notwendigen Eigenschaften hat
+          if (!ep || !ep.id || !ep.episode_num) return; // Überspringe ungültige Episoden
+          const ext=ep.container_extension||"mkv";
+          const title=`${series.name} S${String(season).padStart(2,"0")}E${String(ep.episode_num).padStart(2,"0")}`;
+          const activeClass = String(state.selEpisodeId) === String(ep.id) ? " active" : "";
+          html+=`<div class="ch-item${activeClass}" data-ep-id="${ep.id}" data-ext="${ext}" data-title="${title}">
+            <span class="ch-num">${ep.episode_num}</span>
+            <div class="ch-info"><div class="ch-name">${ep.title||`Episode ${ep.episode_num}`}</div>
+            <div class="ch-now">${ext.toUpperCase()} · ${ep.info?.duration||"–"}</div></div>
+          </div>`;
+        });
+      }
+    });
+    cl.innerHTML=html;
+    renderSeriesInfoPanel(info, state.selEpisodeId ? findEpisodeFromSeriesInfo(info, state.selEpisodeId) : null);
+    // Event-Listener für Zurück-Button hinzufügen
+    $("btn-back-series")?.addEventListener("click",()=>renderSeriesList(state.filtered));
+    // Event-Listener für Episoden hinzufügen
+    cl.querySelectorAll(".ch-item[data-ep-id]").forEach(el=>{
+      el.addEventListener("click",async()=>{
+        try {
+          cl.querySelectorAll(".ch-item[data-ep-id]").forEach(x=>x.classList.remove("active"));
+          el.classList.add("active");
+          const url=state.client.seriesUrl(el.dataset.epId,el.dataset.ext);
+          state.lastPlayInfo = { url, title: el.dataset.title };
+          state.selEpisodeId = el.dataset.epId;
+          saveSession();
+          $("overlay-title").textContent=el.dataset.title;
+          console.log("[SELECT] series:", el.dataset.title);
+          renderSeriesInfoPanel(state.currentSeriesInfo, findEpisodeFromSeriesInfo(info, el.dataset.epId));
+          api.play(url,el.dataset.title).catch(playErr => {
+            console.error("[PLAY ERROR]", playErr);
+            cl.innerHTML=`<div class="cat-item" style="color:var(--red);padding:12px">Fehler beim Abspielen: ${playErr.message}</div>`;
+          });
+        } catch(playErr) {
+          console.error("[PLAY ERROR]", playErr);
+          // Zeige Fehler im UI, ohne die gesamte UI zum Crash zu bringen
+          cl.innerHTML=`<div class="cat-item" style="color:var(--red);padding:12px">Fehler beim Abspielen: ${playErr.message}</div>`;
+        }
+      });
+    });
+    scrollToActiveSeriesSeason();
+  } catch(err) {
+    console.error("[SERIES ERROR]", err);
+    cl.innerHTML=`<div class="cat-item" style="color:var(--red);padding:12px">Fehler: ${err.message}</div>`;
+  }
+}
+
+// ── Radio ────────────────────────────────────────────────────────────────────
+
+async function loadRadio() {
+  console.log("[LOAD] loadRadio");
+  showRenderOverlay("Lade Radio…");
+  if (state._apiCache.radio) {
+    console.log("[LOAD] radio: aus Cache");
+    const c = state._apiCache.radio;
+    state.categories = c.cats; state.channels = c.streams;
+    state.filtered = state.selCat ? c.streams.filter(ch => ch.category_id === state.selCat) : c.streams;
+    renderCats(c.cats); renderRadioList(state.filtered, true);
+    hideRenderOverlay();
+    return;
+  }
+  $("cat-list").innerHTML='<div class="cat-item" style="color:var(--text2)">Lädt…</div>';
+  $("ch-list").innerHTML=loadingHTML("Lade Radio-Sender…");
+
+  try {
+    const [cats, streams] = await Promise.all([
+      state.client.getLiveCategories(),
+      state.client.getLiveStreams(),
+    ]);
+
+  const radioCats = cats.filter(c =>
+    /radio|musik|music|audio/i.test(c.category_name));
+  const radioCatIds = new Set(radioCats.map(c => c.category_id));
+
+  const radioStreams = radioCatIds.size > 0
+    ? streams.filter(s => radioCatIds.has(s.category_id))
+    : streams;
+
+  const displayCats = radioCatIds.size > 0 ? radioCats : cats;
+
+  state._apiCache.radio = { cats: displayCats, streams: radioStreams };
+  state.categories = displayCats;
+  state.channels   = radioStreams;
+  state.filtered   = radioStreams;
+
+  renderCats(displayCats);
+  renderRadioList(radioStreams);
+} catch (err) {
+  $("ch-list").innerHTML='<div class="cat-item" style="color:var(--red);padding:12px">Fehler beim Laden</div>';
+  console.error(err);
+} finally {
+  hideRenderOverlay();
+}
+}
+
+function renderRadioList(items, cached = false) {
+  const cl = $("ch-list");
+  if (!items.length) {
+    cl.innerHTML = '<div class="cat-item" style="color:var(--text2);padding:12px">Keine Radio-Sender</div>';
+    return;
+  }
+  renderChunked(cl, items, (ch, i) => {
+    const abbr = ch.name.replace(/[^A-Z0-9]/gi,"").slice(0,3).toUpperCase() || "RD";
+    const hue  = (ch.stream_id * 53) % 360;
+    const isPlaying = state.selCh === ch.stream_id;
+    return `<div class="ch-item has-num${isPlaying?" active":""}" data-idx="${i}">
+      <span class="ch-num">${isPlaying ? "▶" : ch.num}</span>
+      ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
+      <div class="ch-info">
+        <div class="ch-name">${ch.name}</div>
+        <div class="ch-now" style="color:var(--green);font-size:10px">♪ Radio</div>
+      </div>
+      <div class="live-dot"></div>
+    </div>`;
+  }, 200, cached).then(() => {
+    cl.querySelectorAll(".ch-item").forEach(el =>
+      el.addEventListener("click", () => selectRadio(state.filtered[+el.dataset.idx])));
+  });
+}
+
+async function selectRadio(ch) {
+  renderVODInfoPanel(null);
+  state.selSeriesId = null;
+  state.selEpisodeId = null;
+  state.selCh = ch.stream_id;
+  saveSession();
+  $("overlay-title").textContent = ch.name;
+  $("overlay-sub").textContent   = "♪ Radio · AAC · GPU-Audio";
+  $("osd-channel").textContent   = "♪  " + ch.name;
+
+  $("ch-list").querySelectorAll(".ch-item").forEach(el => el.classList.remove("active"));
+  const idx = state.filtered.findIndex(c => c.stream_id === ch.stream_id);
+  $("ch-list").querySelectorAll(".ch-item")[idx]?.classList.add("active");
+
+  $("inf-codec").textContent = "Audio-Only";
+  $("inf-audio").textContent = "AAC / MP3";
+  $("inf-proto").textContent = "Auto";
+  $("inf-profile").textContent = "–";
+  $("inf-mpv").textContent = "–";
+  $("inf-fmt").textContent = "–";
+
+  const url = state.client.liveUrl(ch.stream_id);
+  state.lastPlayInfo = { url, title: ch.name };
+  console.log("[SELECT] radio:", ch.name);
+  await api.play(url, ch.name);
+}
+
+// ── Search ────────────────────────────────────────────────────────────────────
+
+$("search").addEventListener("input", () => {
+  const q=$("search").value.toLowerCase();
+  const base=state.selCat?state.channels.filter(c=>c.category_id===state.selCat):state.channels;
+  state.filtered=q?base.filter(c=>c.name.toLowerCase().includes(q)):base;
+  if(state.mode==="vod")    renderVODList(state.filtered);
+  else if(state.mode==="series") renderSeriesList(state.filtered);
+  else if(state.mode==="radio")  renderRadioList(state.filtered);
+  else renderChannels(state.filtered);
+});
+
+// ── Controls ──────────────────────────────────────────────────────────────────
+
+$("btn-play-pause").addEventListener("click", async () => {
+  if (state.playing) {
+    // Toggle pause via mpv
+    await api.pause();
+    // Tatsächlichen Pause-Status von mpv abfragen
+    const paused = await api.isPaused();
+    state.paused = paused;
+    $("btn-play-pause").textContent = paused ? "▶" : "⏸";
+    setStatus(paused ? "pause" : "live", paused ? "Pause" : `▶  ${state.lastPlayInfo?.title || "Active"}`);
+    console.log("[UI] pause toggle → paused:", paused);
+  } else {
+    // Gestoppt: letzten Stream erneut abspielen
+    console.log("[UI] replay");
+    api.replay();
+  }
+});
+$("btn-stop").addEventListener("click", async () => {
+  await api.stop();  // stopStream: mpv geht in idle, bleibt eingebettet
+  $("player-overlay").classList.remove("hidden");
+  $("overlay-title").textContent="Kanal wählen";
+  $("overlay-sub").textContent="Rechtsklick → Kanalliste öffnen";
+  setStatus("idle","Gestoppt");
+});
+$("btn-prev").addEventListener("click", () => navigateChannel(-1));
+$("btn-next").addEventListener("click", () => navigateChannel(+1));
+function navigateChannel(dir) {
+  if(!state.selCh||state.mode!=="live") return;
+  const idx=state.filtered.findIndex(c=>c.stream_id===state.selCh);
+  selectChannel(state.filtered[(idx+dir+state.filtered.length)%state.filtered.length]);
+}
+$("vol-slider").addEventListener("input", () => {
+  const v = +$("vol-slider").value;
+  state.volume = v;
+  $("vol-val").textContent = v;
+  api.setVolume(v);
+  saveSession();
+});
+$("btn-mute").addEventListener("click", () => {
+  api.mute(); $("btn-mute").textContent=$("btn-mute").textContent==="🔊"?"🔇":"🔊";
+});
+
+// ── Panel Tabs (handled in boot section via panel-tab-bar click) ─────────────
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+function _escapeHtml(text) {
+  const map = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" };
+  return text.replace(/[&<>"']/g, c => map[c]);
+}
+
+function setStatus(type, msg) {
+  $("status-text").textContent=msg;
+  $("status-dot").className="status-dot"+(type==="live"?" live":"");
+}
+function parseCodecInfo(info) {
+  if (!info || typeof info !== "string") return;
+  const lower = info.toLowerCase();
+  const video = info.match(/video:[^,\n]+/i)?.[0];
+  const audio = info.match(/audio:[^,\n]+/i)?.[0];
+  const hwdec = info.match(/hwdec[:\s]+(\S+)/i)?.[1];
+
+  if (video) $("inf-codec").textContent = video.replace(/video:/i, "").trim();
+  if (audio) $("inf-audio").textContent = audio.replace(/audio:/i, "").trim();
+  if (hwdec) $("inf-gpu").textContent = hwdec;
+
+  if (lower.includes("container")) {
+    const fmt = info.match(/container[:\s]+(\S+)/i)?.[1];
+    if (fmt) $("inf-fmt").textContent = fmt;
+  }
+
+  if (lower.includes("protocol")) {
+    const proto = info.match(/protocol[:\s]+([A-Za-z0-9]+)/i)?.[1];
+    if (proto) $("inf-proto").textContent = proto.toUpperCase();
+  }
+
+  if (lower.includes("paused")) setStatus("pause", "Pause");
+  else if (lower.includes("stopped") || lower.includes("idle")) setStatus("idle", "Gestoppt");
+  else if (lower.includes("playing")) setStatus("live", "Active");
+  else if (lower.includes("error") || lower.includes("404")) setStatus("err", "Fehler");
+}
+
+// ── mpv-Log: mpv stderr/stdout direkt ins Panel (wie epgLog/rLog) ────────────
+
+function _refreshMpvLog() {
+  if (_logPaused) return;
+  const container = $("panel-log-content");
+  if (!container) return;
+  let entries = _mpvLogBuffer;
+  if (_logFilter.trim()) {
+    const q = _logFilter.trim().toLowerCase();
+    entries = entries.filter(l => l.toLowerCase().includes(q));
+  }
+  container.innerHTML = entries.map(line => `<div>${_escapeHtml(line)}</div>`).join("");
+  container.scrollTop = container.scrollHeight;
+}
+
+function _refreshRendererLog() {
+  if (_logPaused) return;
+  const container = $("panel-renderer-log-content");
+  if (!container) return;
+  let entries = _rendererLogBuffer;
+  if (_logFilter.trim()) {
+    const q = _logFilter.trim().toLowerCase();
+    entries = entries.filter(l => l.toLowerCase().includes(q));
+  }
+  container.innerHTML = entries.map(line => `<div>${_escapeHtml(line)}</div>`).join("");
+  container.scrollTop = container.scrollHeight;
+}
+
+function _refreshEpgLog() {
+  if (_logPaused) return;
+  const container = $("panel-epg-log-content");
+  if (!container) return;
+  let entries = _epgLogBuffer;
+  if (_logFilter.trim()) {
+    const q = _logFilter.trim().toLowerCase();
+    entries = entries.filter(l => l.toLowerCase().includes(q));
+  }
+  container.innerHTML = entries.map(line => `<div>${_escapeHtml(line)}</div>`).join("");
+  container.scrollTop = container.scrollHeight;
+}
+
+function _refreshDebugLog() {
+  if (_logPaused) return;
+  const container = $("panel-debug-log-content");
+  if (!container) return;
+  let entries = _debugLogBuffer;
+  if (_logFilter.trim()) {
+    const q = _logFilter.trim().toLowerCase();
+    entries = entries.filter(l => l.toLowerCase().includes(q));
+  }
+  container.innerHTML = entries.map(line => `<div>${_escapeHtml(line)}</div>`).join("");
+  container.scrollTop = container.scrollHeight;
+}
+
+function _refreshCurrentLogPanel() {
+  if (state.activePanel === "log") _refreshMpvLog();
+  else if (state.activePanel === "renderer-log") _refreshRendererLog();
+  else if (state.activePanel === "epg-log") _refreshEpgLog();
+  else if (state.activePanel === "debug-log") _refreshDebugLog();
+}
+
+function mpvLog(msg) {
+  if (!msg?.trim()) return;
+  const line = `[${_ts()}] ${msg}`;
+  _mpvLogBuffer.push(line);
+  if (_mpvLogBuffer.length > 1000) _mpvLogBuffer.shift();
+
+  if (!_logPaused) _refreshMpvLog();
+
+  // Status Updates
+  if (msg.match(/(http.*404|404 Not Found)/i)) {
+    setStatus("err", "HTTP 404");
+  }
+  if (msg.match(/(pause|paused)/i)) {
+    setStatus("pause", "Pause");
+  }
+  if (msg.match(/(stream not found|connection timed out)/i)) {
+    setStatus("err", "Fehler");
+  }
+}
+
+function debugLog(msg) {
+  if (!msg || typeof msg !== "string") return;
+  const trimmed = msg.trim();
+  if (!trimmed || trimmed === _lastDebugLogMessage) return;
+  _lastDebugLogMessage = trimmed;
+  const line = `[${_ts()}] ${trimmed}`;
+  _debugLogBuffer.push(line);
+  if (_debugLogBuffer.length > 1000) _debugLogBuffer.shift();
+  if (state.activePanel === "debug-log") _refreshDebugLog();
+}
+
+
+// ── Lade-Fortschrittsbalken für Kanalliste ───────────────────────────────────
+
+function epgLog(msg) {
+  const line = `[${_ts()}] ${msg}`;
+  _epgLogBuffer.push(line);
+  if (_epgLogBuffer.length > 300) _epgLogBuffer.shift();
+  if (state.activePanel === "epg-log") _refreshEpgLog();
+}
+
+function loadingHTML(text) {
+  return `<div style="padding:14px;text-align:center">
+    <div style="color:var(--text2);font-family:var(--mono);font-size:12px;margin-bottom:8px">${text}</div>
+    <div class="load-progress-track"><div class="load-progress-bar"></div></div>
+  </div>`;
+}
+
+// ── Zeitleiste für VOD/Serien ────────────────────────────────────────────────
+
+let _seekInterval = null;
+let _seekDragging = false;
+let _mpvVideoInfoInterval = null;
+
+function fmtTime(s) {
+  if (!s || s < 0) return "0:00";
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = Math.floor(s % 60);
+  if (h > 0) return h + ":" + String(m).padStart(2, "0") + ":" + String(sec).padStart(2, "0");
+  return m + ":" + String(sec).padStart(2, "0");
+}
+
+function startSeekUpdater() {
+  stopSeekUpdater();
+  console.log("[UI] startSeekUpdater");
+  _seekInterval = setInterval(async () => {
+    if (!state.playing || state.paused || _seekDragging) return;
+    if (state.mode !== "vod" && state.mode !== "series") return;
+    try {
+      const [pos, dur] = await Promise.all([
+        api.getProperty("time-pos"),
+        api.getProperty("duration"),
+      ]);
+      if (pos != null && dur != null && dur > 0) {
+        $("seek-bar").max = dur;
+        $("seek-bar").value = pos;
+        $("seek-pos").textContent = fmtTime(pos);
+        $("seek-dur").textContent = fmtTime(dur);
+      }
+    } catch {}
+  }, 1000);
+}
+
+function stopSeekUpdater() {
+  if (_seekInterval) { clearInterval(_seekInterval); _seekInterval = null; }
+}
+
+function extractSampleRate(value) {
+  if (value == null) return undefined;
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === "string") {
+    const num = Number(value.replace(/[^0-9.]/g, ""));
+    return Number.isFinite(num) && num > 0 ? num : undefined;
+  }
+  if (typeof value === "object") {
+    const candidates = [
+      value.samplerate,
+      value.sample_rate,
+      value.sampleRate,
+      value.reported_sample_rate,
+      value.requested_sample_rate,
+      value.reported,
+      value.requested,
+    ];
+    for (const cand of candidates) {
+      const result = extractSampleRate(cand);
+      if (result !== undefined) return result;
+    }
+  }
+  return undefined;
+}
+
+async function refreshMpvVideoInfo() {
+  if (!state.playing) return;
+  try {
+    const [width, height, fps, audioParams, sampleRateValue] = await Promise.all([
+      api.getProperty("width"),
+      api.getProperty("height"),
+      api.getProperty("estimated-vf-fps"),
+      api.getProperty("audio-params"),
+      api.getProperty("audio-samplerate"),
+    ]);
+    if (Number.isFinite(width) && Number.isFinite(height)) {
+      $("inf-profile").textContent = `${width}x${height}`;
+    }
+    const fpsValue = normalizeFrameRate(fps);
+    if (fpsValue !== undefined && !Number.isNaN(fpsValue) && fpsValue > 0) {
+      $("inf-mpv").textContent = formatFrameRate(fpsValue);
+    }
+    const sampleRate = extractSampleRate(sampleRateValue) ?? extractSampleRate(audioParams);
+    if (sampleRate !== undefined) {
+      $("inf-fmt").textContent = `${sampleRate} Hz`;
+    }
+  } catch {
+    // ignore property errors
+  }
+}
+
+function startMpvVideoInfoUpdater() {
+  stopMpvVideoInfoUpdater();
+  refreshMpvVideoInfo();
+  _mpvVideoInfoInterval = setInterval(refreshMpvVideoInfo, 2000);
+}
+
+function stopMpvVideoInfoUpdater() {
+  if (_mpvVideoInfoInterval) { clearInterval(_mpvVideoInfoInterval); _mpvVideoInfoInterval = null; }
+}
+
+// Seek-Bar Interaktion: Dragging verhindert Überschreiben durch Updater
+$("seek-bar").addEventListener("mousedown", () => { _seekDragging = true; });
+$("seek-bar").addEventListener("mouseup",   () => { _seekDragging = false; });
+$("seek-bar").addEventListener("input", () => {
+  const val = +$("seek-bar").value;
+  $("seek-pos").textContent = fmtTime(val);
+  api.seekAbs(val);
+});
