@@ -32,6 +32,13 @@ html, body {
   height: 100%; overflow: hidden; background: #000;
   color: var(--text0); font-family: var(--sans); font-size: 13px;
   -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+#info-panel, #info-panel * {
+  user-select: text;
+}
+input, textarea, select, button {
+  user-select: text;
 }
 
 /* ── Screens ─────────────────────────────────────────────────────────────── */
@@ -182,13 +189,54 @@ html, body {
 
 /* ── OSD-Leiste oben: volle Breite, z-index hoch ── */
 .osd-top {
-  position: absolute; top: 0; left: 0; right: 0; z-index: 20;
+  position: absolute; top: 0; left: 0; right: 0; z-index: 160;
   height: var(--osd-h);
   background: var(--ui-bg); backdrop-filter: var(--ui-blur);
   border-bottom: 0.5px solid var(--border);
   display: flex; align-items: center; gap: 12px; padding: 0 14px;
 }
+.osd-top.dragging {
+  cursor: grab;
+  -webkit-app-region: drag;
+}
+.resize-handles {
+  display: none;
+  position: absolute; inset: 0;
+  pointer-events: none;
+  z-index: 60;
+}
+body.window-decoration-off .resize-handles {
+  display: block;
+}
+.resize-handle {
+  position: absolute; z-index: 100;
+  pointer-events: auto; touch-action: none; user-select: none;
+}
+.resize-n, .resize-s {
+  left: 0; right: 0; height: 20px;
+}
+.resize-w, .resize-e {
+  top: 0; bottom: 0; width: 20px;
+}
+.resize-n { top: 0; cursor: n-resize; }
+.resize-s { bottom: 0; cursor: s-resize; }
+.resize-w { left: 0; cursor: w-resize; }
+.resize-e { right: 0; cursor: e-resize; }
+.resize-nw, .resize-ne, .resize-sw, .resize-se {
+  width: 24px; height: 24px;
+}
+.resize-nw { top: 0; left: 0; cursor: nwse-resize; }
+.resize-ne { top: 0; right: 0; cursor: nesw-resize; }
+.resize-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.resize-se { bottom: 0; right: 0; cursor: nwse-resize; }
 .osd-top.hidden { display: none !important; }
+.osd-top button,
+.osd-top input,
+.osd-top label,
+.osd-top .osd-checkbox,
+.osd-top .window-controls {
+  -webkit-app-region: no-drag;
+}
 .osd-logo { font-size: 16px; font-weight: 700; flex-shrink: 0; }
 .osd-logo span { color: var(--acc); }
 .osd-channel {
@@ -224,10 +272,13 @@ html, body {
   padding: 4px 8px; cursor: pointer; flex-shrink: 0;
 }
 .osd-btn:hover { color: var(--text0); background: var(--bg3); }
+.window-controls { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
+.window-controls .osd-btn { width: 30px; padding: 4px 0; text-align: center; }
+.window-controls .close { color: var(--red); }
 
 /* ── Sidebar: links, schiebt sich rein/raus ── */
 .sidebar {
-  position: absolute; top: var(--osd-h); left: 0; bottom: 0; z-index: 15;
+  position: absolute; top: var(--osd-h); left: 0; bottom: 0; z-index: 130;
   width: var(--sidebar-w);
   background: var(--ui-bg); backdrop-filter: var(--ui-blur);
   border-right: 0.5px solid var(--border);
@@ -338,7 +389,7 @@ html, body {
 
 /* ── Tab-Leiste: immer sichtbar, verschiebt sich mit Sidebar ── */
 .panel-tab-bar {
-  position: absolute; bottom: var(--ctrl-h); z-index: 12;
+  position: absolute; bottom: var(--ctrl-h); z-index: 140;
   left: 0; right: 0;
   height: var(--tab-h);
   background: var(--ui-bg); backdrop-filter: var(--ui-blur);
@@ -350,17 +401,21 @@ html, body {
 .panel-tab-bar.hidden { display: none !important; }
 
 .panel-tabs { display: flex; align-items: center; height: 100%; padding-right: 8px; }
+.panel-tabs .osd-checkbox { margin-left: auto; padding: 4px 8px; }
+.panel-tabs .osd-btn { margin-left: 6px; }
+.panel-toggle-icon { margin-left: 6px; padding: 0 12px; font-size: 11px; color: var(--text2); font-family: var(--mono); display: flex; align-items: center; }
 .ptab {
   padding: 0 14px; height: 100%; font-family: var(--mono); font-size: 11px;
   color: var(--text2); background: transparent; border: none;
   border-bottom: 2px solid transparent; cursor: pointer; transition: all 0.12s;
 }
+.ptab.hidden { display: none !important; }
 .ptab.active { color: var(--acc); border-bottom-color: var(--acc); }
 .ptab:hover:not(.active) { color: var(--text1); background: rgba(255,255,255,0.03); }
 
 /* ── Info-Panel: aufklappbar über der Tab-Leiste ── */
 .info-panel {
-  position: absolute; z-index: 13;
+  position: absolute; z-index: 150;
   left: 0; right: 0;
   bottom: calc(var(--ctrl-h) + var(--tab-h));
   height: var(--info-h); overflow: hidden;
@@ -373,6 +428,14 @@ html, body {
 .info-panel.open         { transform: translateY(0); }
 .info-panel.hidden       { display: none !important; }
 .info-panel.sidebar-open { left: var(--sidebar-w); }
+
+.panel-tabs .osd-checkbox {
+  margin-left: auto; padding: 4px 8px;
+}
+
+.panel-tabs .osd-btn {
+  margin-left: 6px;
+}
 
 /* ── Preloader Overlay ────────────────────────────────────────────────── */
 .render-overlay {
@@ -427,7 +490,7 @@ html, body {
 
 /* ── Controls-Bar: unten, verschiebt sich mit Sidebar ── */
 .controls-bar {
-  position: absolute; bottom: 0; z-index: 12;
+  position: absolute; bottom: 0; z-index: 130;
   left: 0; right: 0; height: var(--ctrl-h);
   background: var(--ui-bg); backdrop-filter: var(--ui-blur);
   border-top: 0.5px solid var(--border);

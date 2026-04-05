@@ -20,6 +20,16 @@ contextBridge.exposeInMainWorld("electronAPI", {
   isInstalled:  ()                           => ipcRenderer.invoke("mpv:isInstalled"),
   openExternal: (url: string)                => ipcRenderer.invoke("shell:openExternal", url),
 
+  // Window Controls
+  minimizeWindow: ()                         => ipcRenderer.invoke("window:minimize"),
+  maximizeWindow: ()                         => ipcRenderer.invoke("window:maximize"),
+  closeWindow:    ()                         => ipcRenderer.invoke("window:close"),
+  toggleWindowDecoration: ()                    => ipcRenderer.invoke("window:toggleDecoration"),
+  setWindowDecoration: (enabled: boolean)       => ipcRenderer.invoke("window:setDecoration", enabled),
+  getWindowBounds: ()                          => ipcRenderer.invoke("window:getBounds"),
+  setWindowBounds: (b: { x: number; y: number; width: number; height: number }) => ipcRenderer.invoke("window:setBounds", b),
+  setWindowPosition: (x: number, y: number)    => ipcRenderer.invoke("window:setPosition", x, y),
+
   // MPV Events
   onPlaying:   (cb: (d: any) => void) => ipcRenderer.on("mpv:playing",    (_, d) => cb(d)),
   onStopped:   (cb: (d: any) => void) => ipcRenderer.on("mpv:stopped",    (_, d) => cb(d)),

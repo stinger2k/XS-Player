@@ -8,8 +8,33 @@ import { spawn, ChildProcess, execSync } from "child_process";
 
 let mpvBinCache: string | null = null;
 
+function findMpvWindowsFromRegistry(): string | null {
+  if (process.platform !== "win32") return null;
+  const queries = [
+    "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*",
+    "HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*"
+  ];
+  for (const keyPath of queries) {
+    try {
+      const ps = `Get-ItemProperty \"${keyPath}\" | Where-Object DisplayName -like \"*mpv*\" | Select-Object -First 1 -ExpandProperty InstallLocation`;
+      const out = execSync(`powershell -NoProfile -NonInteractive -Command \"${ps}\"`, { encoding: "utf8", timeout: 5000, windowsHide: true }).trim();
+      const installLocation = out.split(/\r?\n/).map(l => l.trim()).filter(Boolean)[0];
+      if (installLocation) {
+        const candidate = path.join(installLocation, "mpv.exe");
+        if (fs.existsSync(candidate)) return candidate;
+        if (fs.existsSync(installLocation) && installLocation.toLowerCase().endsWith("mpv.exe")) return installLocation;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 function findMpv(): string {
   if (mpvBinCache) return mpvBinCache;
+  if (process.platform === "win32") {
+    const regPath = findMpvWindowsFromRegistry();
+    if (regPath) { mpvBinCache = regPath; return regPath; }
+  }
   try {
     const cmd = process.platform === "win32" ? "where.exe mpv" : "which mpv";
     const r = execSync(cmd, { encoding: "utf8", timeout: 5000, windowsHide: true }).trim();
@@ -18,7 +43,9 @@ function findMpv(): string {
   } catch {}
   for (const p of [
     (process.env.LOCALAPPDATA || "") + "\\Microsoft\\WindowsApps\\mpv.exe",
+    "C:\\Program Files\\MPV Player\\mpv.exe",
     "C:\\Program Files\\mpv\\mpv.exe",
+    "C:\\mpv\\mpv.exe",
     "/usr/bin/mpv", "/usr/local/bin/mpv", "/opt/homebrew/bin/mpv",
   ]) { try { if (p && fs.existsSync(p)) { mpvBinCache = p; return p; } } catch {} }
   return (mpvBinCache = "mpv");
@@ -71,6 +98,7 @@ class MpvManager {
   private parentCheckInterval: ReturnType<typeof setInterval> | null = null;
   private electronHwndCache: string | null = null;
   private initAbort: AbortController | null = null;
+  private windowDecorated = true;
 
   setWindow(win: BrowserWindow) { this.win = win; console.log("[MPV] setWindow"); }
 
@@ -123,6 +151,54 @@ class MpvManager {
       }
       return this.electronHwndCache;
     } catch { return null; }
+  }
+
+  toggleWindowDecorations(): boolean {
+    this.windowDecorated = !this.windowDecorated;
+    this.setWindowDecorations(this.windowDecorated);
+    return this.windowDecorated;
+  }
+
+  setWindowDecorationsState(enabled: boolean): boolean {
+    this.windowDecorated = enabled;
+    this.setWindowDecorations(enabled);
+    return this.windowDecorated;
+  }
+
+  private setWindowDecorations(enabled: boolean): void {
+    const electronHwnd = this.getElectronHwnd();
+    if (!electronHwnd) return;
+    const flags = enabled
+      ? "($s -bor [WD]::WS_CAPTION -bor [WD]::WS_THICKFRAME -bor [WD]::WS_SYSMENU -bor [WD]::WS_MINIMIZEBOX -bor [WD]::WS_MAXIMIZEBOX)"
+      : "($s -band (-bnot [WD]::WS_CAPTION)) -bor [WD]::WS_THICKFRAME -bor [WD]::WS_BORDER";
+
+    runPs([
+      "Add-Type -Language CSharp -TypeDefinition @'",
+      "using System; using System.Runtime.InteropServices;",
+      "public class WD {",
+      "  public const int GWL_STYLE = -16;",
+      "  public const int WS_CAPTION = 0x00C00000;",
+      "  public const int WS_THICKFRAME = 0x00040000;",
+      "  public const int WS_BORDER = 0x00800000;",
+      "  public const int WS_SYSMENU = 0x00080000;",
+      "  public const int WS_MINIMIZEBOX = 0x00020000;",
+      "  public const int WS_MAXIMIZEBOX = 0x00010000;",
+      "  public const uint SWP_NOMOVE = 0x0002;",
+      "  public const uint SWP_NOSIZE = 0x0001;",
+      "  public const uint SWP_NOZORDER = 0x0004;",
+      "  public const uint SWP_FRAMECHANGED = 0x0020;",
+      "  public const uint SWP_NOOWNERZORDER = 0x0200;",
+      "  [DllImport(\"user32.dll\")] public static extern long GetWindowLong(IntPtr h, int nIndex);",
+      "  [DllImport(\"user32.dll\")] public static extern long SetWindowLong(IntPtr h, int nIndex, long dwNewLong);",
+      "  [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr h, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);",
+      "}",
+      "'@",
+      `$h = [IntPtr]${electronHwnd}`,
+      `$s = [WD]::GetWindowLong($h, [WD]::GWL_STYLE)`,
+      `$s = ${flags}`,
+      ` [WD]::SetWindowLong($h, [WD]::GWL_STYLE, $s) | Out-Null`,
+      ` [WD]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 0, 0, [WD]::SWP_NOMOVE -bor [WD]::SWP_NOSIZE -bor [WD]::SWP_NOZORDER -bor [WD]::SWP_FRAMECHANGED -bor [WD]::SWP_NOOWNERZORDER) | Out-Null`,
+    ], "xs_window_decor.ps1", 2000);
   }
 
   // ── mpv HWND via PowerShell EnumWindows suchen ────────────────────────────
@@ -200,6 +276,19 @@ class MpvManager {
     return pids[0];
   }
 
+  private hideWindow(hwnd: string): void {
+    runPs([
+      "Add-Type -Language CSharp -TypeDefinition @'",
+      "using System;",
+      "using System.Runtime.InteropServices;",
+      "public class HM {",
+      "  [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int cmd);",
+      "}",
+      "'@",
+      ` [HM]::ShowWindow([IntPtr]${hwnd}, 0) | Out-Null`,
+    ], "xs_hide_before_embed.ps1", 1000);
+  }
+
   private doSetParent(mpvHwnd: string, electronHwnd: string): void {
     runPs([
       "Add-Type -Language CSharp -TypeDefinition @'",
@@ -210,6 +299,7 @@ class MpvManager {
       "  public const int GWL_EXSTYLE = -20;",
       "  public const long WS_CHILD      = 0x40000000L;",
       "  public const long WS_POPUP      = 0x80000000L;",
+      "  public const long WS_VISIBLE    = 0x10000000L;",
       "  public const long WS_CAPTION    = 0x00C00000L;",
       "  public const long WS_THICKFRAME = 0x00040000L;",
       "  public const long WS_EX_NOACTIVATE = 0x08000000L;",
@@ -225,7 +315,7 @@ class MpvManager {
       "$c = [IntPtr]" + mpvHwnd,
       "$p = [IntPtr]" + electronHwnd,
       "$s = [Emb]::GetWindowLong($c, [Emb]::GWL_STYLE)",
-      "$s = ($s -band (-bnot [Emb]::WS_POPUP)) -band (-bnot [Emb]::WS_CAPTION) -band (-bnot [Emb]::WS_THICKFRAME)",
+      "$s = ($s -band (-bnot [Emb]::WS_POPUP) -band (-bnot [Emb]::WS_CAPTION) -band (-bnot [Emb]::WS_THICKFRAME) -band (-bnot [Emb]::WS_VISIBLE))",
       "$s = $s -bor [Emb]::WS_CHILD",
       "[Emb]::SetWindowLong($c, [Emb]::GWL_STYLE, $s) | Out-Null",
       "$ex = [Emb]::GetWindowLong($c, [Emb]::GWL_EXSTYLE)",
@@ -328,6 +418,7 @@ class MpvManager {
     const attachedPid = this.process?.pid ?? this.existingPid;
     console.log("[EMBED] mpv attached PID=" + attachedPid + " HWND=" + mpvHwnd + " IPC=" + this.ipcPath);
 
+    this.hideWindow(mpvHwnd);
     this.doSetParent(mpvHwnd, electronHwnd);
 
     await this.sleep(50);
@@ -390,7 +481,7 @@ class MpvManager {
       "--msg-level=all=debug",
       "--geometry=" + this.vp.width + "x" + this.vp.height, // + "+32000+32000",
       "--no-border",
-      "--no-focus-on-open",
+      "--focus-on=never",
       "--keep-open=yes",
       "--panscan=1.0",
       "--hwdec=auto",
@@ -625,8 +716,8 @@ class MpvManager {
 
   showMpv(): void {
     console.log("[MPV] showMpv hwnd=" + this.mpvHwnd);
-    this._mpvHidden = false;
     if (!this.mpvHwnd) return;
+    this._mpvHidden = false;
     runPs([
       "Add-Type -Language CSharp -TypeDefinition @'",
       "using System; using System.Runtime.InteropServices;",
@@ -782,7 +873,7 @@ async function checkDependencies(): Promise<void> {
     if (hasWinget) {
       if (!mpvOk) {
         console.log("[DEPS] Installiere mpv via winget…");
-        try { execSync("winget install --id=mpv-player.mpv -e --accept-source-agreements --accept-package-agreements", { timeout: 120000, windowsHide: true, stdio: "inherit" }); } catch (e) { console.log("[DEPS] mpv Install Fehler:", e); }
+        try { execSync("winget install --id=shinchiro.mpv -e --accept-source-agreements --accept-package-agreements", { timeout: 120000, windowsHide: true, stdio: "inherit" }); } catch (e) { console.log("[DEPS] mpv Install Fehler:", e); }
       }
       if (!ffmpegOk) {
         console.log("[DEPS] Installiere ffmpeg via winget…");
@@ -873,3 +964,26 @@ ipcMain.handle("profiles:setActive", (_, id: string) => {
   saveProfiles(s);
 });
 ipcMain.handle("shell:openExternal", (_, url: string) => shell.openExternal(url));
+ipcMain.handle("window:toggleDecoration", () => mpv.toggleWindowDecorations());
+ipcMain.handle("window:setDecoration", (_, enabled: boolean) => mpv.setWindowDecorationsState(enabled));
+ipcMain.handle("window:minimize", () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize(); });
+ipcMain.handle("window:maximize", () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize(); } });
+ipcMain.handle("window:close",    () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close(); });
+ipcMain.handle("window:getBounds", () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  return mainWindow.getBounds();
+});
+ipcMain.handle("window:setBounds", (_, bounds: { x: number; y: number; width: number; height: number }) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const { x, y, width, height } = bounds;
+  mainWindow.setBounds({ x: Math.round(x), y: Math.round(y), width: Math.max(220, Math.round(width)), height: Math.max(180, Math.round(height)) });
+});
+ipcMain.handle("window:setPosition", (_, x: number, y: number) => {
+  try {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (typeof x !== "number" || typeof y !== "number" || Number.isNaN(x) || Number.isNaN(y)) return;
+    mainWindow.setPosition(Math.round(x), Math.round(y));
+  } catch (err) {
+    console.warn("[WINDOW] setPosition failed", err);
+  }
+});

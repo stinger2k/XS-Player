@@ -181,6 +181,9 @@ const state = {
   editingProfileId: null, formMode: "connect",
   // UI visibility
   ui: { sidebar: false, info: false, controls: false, osd: true },
+  showLogTabs: true,
+  windowDecoration: true,
+  windowBounds: null,
   // Session restore
   resumeEnabled: true,
   lastSession: null,
@@ -200,6 +203,39 @@ const state = {
   _renderTaskId: 0,
 };
 
+let _streamInfoScrollTop = 0;
+let _rendererReady = false;
+let _pendingPlay = null;
+
+function queuePlay(url, title) {
+  if (!_rendererReady) {
+    _pendingPlay = { url, title };
+    console.log("[PLAY] queued until renderer ready:", title);
+    return;
+  }
+  _pendingPlay = null;
+  api.play(url, title).catch(err => console.error("[PLAY ERROR]", err));
+}
+
+function flushPendingPlay() {
+  if (_pendingPlay && _rendererReady) {
+    const { url, title } = _pendingPlay;
+    _pendingPlay = null;
+    console.log("[PLAY] flushing queued playback:", title);
+    api.play(url, title).catch(err => console.error("[PLAY ERROR]", err));
+  }
+}
+
+function maybePlaySelectedItem() {
+  if (state.playing || !state.lastPlayInfo || !state.lastPlayInfo.url) return;
+  const list = $("ch-list");
+  if (!list) return;
+  const active = list.querySelector(".ch-item.active");
+  if (!active) return;
+  console.log("[PLAY] active selection visible, starting playback:", state.lastPlayInfo.title);
+  api.play(state.lastPlayInfo.url, state.lastPlayInfo.title).catch(err => console.error("[PLAY ERROR]", err));
+}
+
 // Warte auf electronAPI (Preload muss fertig sein)
 const api = window.electronAPI;
 if (!api) {
@@ -207,6 +243,7 @@ if (!api) {
   throw new Error("electronAPI not available - preload failed");
 }
 window.api = api;
+api.onDebug(msg => debugLog(msg));
 
 window.addEventListener("error", (event) => {
   console.error("[GLOBAL ERROR]", event.message, event.error);
@@ -284,6 +321,9 @@ function saveSession() {
     lastPlayInfo: state.lastPlayInfo || null,
     resumeEnabled: state.resumeEnabled,
     volume: Number.isFinite(state.volume) ? state.volume : +$("vol-slider").value,
+    showLogTabs: state.showLogTabs,
+    windowDecoration: state.windowDecoration,
+    windowBounds: state.windowBounds || null,
   };
   try { localStorage.setItem(key, JSON.stringify(data)); } catch {}
 }
@@ -298,6 +338,9 @@ function loadSession() {
       state.resumeEnabled = data.resumeEnabled !== false;
       state.selCatPerMode = data.selCatPerMode || { live: null, vod: null, series: null, radio: null };
       state.volume = Number.isFinite(data.volume) ? data.volume : state.volume;
+      state.showLogTabs = data.showLogTabs !== false;
+      state.windowDecoration = data.windowDecoration !== false;
+      state.windowBounds = data.windowBounds || null;
       return data;
     }
   } catch {}
@@ -338,23 +381,158 @@ console.log = rLog;
 
 // Panel-Tab umschalten (global verfügbar für setUI und Tab-Leiste)
 function switchPanel(panel) {
+  if (state.activePanel === "stream-info") {
+    const currentStreamInfo = $("panel-stream-info");
+    if (currentStreamInfo) _streamInfoScrollTop = currentStreamInfo.scrollTop;
+  }
+
   document.querySelectorAll(".ptab").forEach(b => {
     b.classList.toggle("active", b.dataset.panel === panel);
   });
   ["panel-now-next","panel-stream-info","panel-renderer-log","panel-epg-log","panel-log","panel-debug-log"].forEach(id =>
     $(id).classList.toggle("hidden", id !== "panel-" + panel));
-  // EPG: zur aktiven Sendung scrollen, Logs: zum letzten Eintrag
+
   const active = $("panel-" + panel);
   if (!active) return;
+
+  // EPG: zur aktiven Sendung scrollen
   if (panel === "now-next") {
     const epgActive = active.querySelector(".epg-active");
     if (epgActive) epgActive.scrollIntoView({ block: "nearest" });
-  } else {
-    active.scrollTop = active.scrollHeight;
-    if (panel === "renderer-log" || panel === "epg-log" || panel === "log") {
-      _refreshCurrentLogPanel();
-    }
   }
+
+  // Logs: zum letzten Eintrag, StreamInfo: letzte Scrollposition wiederherstellen
+  if (panel === "renderer-log" || panel === "epg-log" || panel === "log") {
+    _refreshCurrentLogPanel();
+    active.scrollTop = active.scrollHeight;
+  } else if (panel === "stream-info") {
+    active.scrollTop = _streamInfoScrollTop;
+  }
+
+  state.activePanel = panel;
+}
+
+function updateLogTabVisibility() {
+  document.querySelectorAll(".log-tab").forEach(el => el.classList.toggle("hidden", !state.showLogTabs));
+  if (!state.showLogTabs && ["renderer-log", "epg-log", "log", "debug-log"].includes(state.activePanel)) {
+    state.activePanel = "now-next";
+    switchPanel("now-next");
+  }
+}
+
+function updateWindowDecorationDragState() {
+  const osd = $("osd-top");
+  if (!osd) return;
+  osd.classList.toggle("dragging", !state.windowDecoration);
+  document.body.classList.toggle("window-decoration-off", !state.windowDecoration);
+}
+
+function initWindowDrag() {
+  const osd = $("osd-top");
+  if (!osd) return;
+
+  let dragStart = null;
+  let windowBounds = null;
+
+  const isDragHandle = (target) => {
+    return target.closest(".osd-btn") || target.closest(".osd-checkbox") || target.closest(".window-controls") || target.closest("button") || target.closest("input") || target.closest("label");
+  };
+
+  const onMouseMove = (e) => {
+    if (!dragStart || !windowBounds) return;
+    const dx = e.screenX - dragStart.x;
+    const dy = e.screenY - dragStart.y;
+    api.setWindowPosition(windowBounds.x + dx, windowBounds.y + dy).catch(() => {});
+  };
+
+  const onMouseUp = async () => {
+    if (windowBounds) {
+      state.windowBounds = {
+        x: windowBounds.x,
+        y: windowBounds.y,
+        width: windowBounds.width,
+        height: windowBounds.height,
+      };
+      saveSession();
+    }
+    dragStart = null;
+    windowBounds = null;
+    window.removeEventListener("mousemove", onMouseMove);
+    window.removeEventListener("mouseup", onMouseUp);
+    if (!state.windowDecoration) osd.style.cursor = "grab";
+  };
+
+  osd.addEventListener("mousedown", async (e) => {
+    if (e.button !== 0 || state.windowDecoration) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target || isDragHandle(target)) return;
+    e.preventDefault();
+    const bounds = await api.getWindowBounds();
+    if (!bounds) return;
+    dragStart = { x: e.screenX, y: e.screenY };
+    windowBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+    osd.style.cursor = "grabbing";
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  });
+}
+
+function initWindowResize() {
+  const handles = Array.from(document.querySelectorAll(".resize-handle"));
+  if (!handles.length) return;
+
+  let resizeState = null;
+
+  const clamp = (value, min) => Math.max(min, value);
+
+  const onMouseMove = (e) => {
+    if (!resizeState) return;
+    const { dir, startX, startY, bounds } = resizeState;
+    const dx = e.screenX - startX;
+    const dy = e.screenY - startY;
+    let x = bounds.x;
+    let y = bounds.y;
+    let width = bounds.width;
+    let height = bounds.height;
+
+    if (dir.includes("e")) width = clamp(bounds.width + dx, 220);
+    if (dir.includes("s")) height = clamp(bounds.height + dy, 180);
+    if (dir.includes("w")) {
+      width = clamp(bounds.width - dx, 220);
+      x = bounds.x + (bounds.width - width);
+    }
+    if (dir.includes("n")) {
+      height = clamp(bounds.height - dy, 180);
+      y = bounds.y + (bounds.height - height);
+    }
+
+    api.setWindowBounds({ x, y, width, height }).catch(() => {});
+    state.windowBounds = { x, y, width, height };
+  };
+
+  const onMouseUp = () => {
+    if (resizeState && state.windowBounds) saveSession();
+    resizeState = null;
+    window.removeEventListener("mousemove", onMouseMove);
+    window.removeEventListener("mouseup", onMouseUp);
+  };
+
+  handles.forEach(handle => {
+    handle.addEventListener("mousedown", async (e) => {
+      if (e.button !== 0 || state.windowDecoration) return;
+      e.preventDefault();
+      const bounds = await api.getWindowBounds();
+      if (!bounds) return;
+      resizeState = {
+        dir: handle.dataset.dir,
+        startX: e.screenX,
+        startY: e.screenY,
+        bounds,
+      };
+      window.addEventListener("mousemove", onMouseMove);
+      window.addEventListener("mouseup", onMouseUp);
+    });
+  });
 }
 
 function setSidebarOpen(open) {
@@ -422,6 +600,8 @@ function showCtxMenu(x, y) {
       "toggle-controls": state.ui.controls,
       "toggle-osd":      state.ui.osd,
       "toggle-resume":   state.resumeEnabled,
+      "toggle-log-tabs": state.showLogTabs,
+      "toggle-window-decoration": state.windowDecoration,
     }[action];
     if (checked !== undefined) el.classList.toggle("checked", checked);
   });
@@ -453,12 +633,29 @@ function toggleFullscreen() {
   else document.exitFullscreen();
 }
 
-$("mpv-click-catcher").addEventListener("dblclick", toggleFullscreen);
+const mpvClickCatcher = $("mpv-click-catcher");
+if (mpvClickCatcher) {
+  mpvClickCatcher.addEventListener("dblclick", toggleFullscreen);
+  mpvClickCatcher.addEventListener("pointerdown", e => {
+    if (e.button !== 2) return;
+    console.log("[UI] click-catcher pointerdown button=2");
+    e.preventDefault();
+    e.stopPropagation();
+    handleRightClick(e.clientX, e.clientY);
+  });
+  mpvClickCatcher.addEventListener("contextmenu", e => {
+    console.log("[UI] click-catcher contextmenu");
+    e.preventDefault();
+    e.stopPropagation();
+  });
+} else {
+  console.warn("[UI] mpv-click-catcher element nicht gefunden");
+}
 
 // OSD im Vollbild beibehalten — Bounds nach Fullscreen-Wechsel neu berechnen
 document.addEventListener("fullscreenchange", () => {
   console.log("[UI] fullscreenchange");
-  setTimeout(sendBounds, 5);
+  setTimeout(sendBounds, 1);
 });
 
 // ── Rechtsklick-Handling ─────────────────────────────────────────────────────
@@ -479,25 +676,6 @@ function handleRightClick(x, y) {
     setUI("controls", nextVisible);
   }
 }
-
-// Rechtsklick auf click-catcher: mousedown + contextmenu (doppelt abgesichert)
-const clickCatcher = $("mpv-click-catcher");
-
-clickCatcher.addEventListener("mousedown", e => {
-  if (e.button === 2) {
-    console.log("[UI] click-catcher mousedown button=2");
-    e.preventDefault();
-    e.stopPropagation();
-    handleRightClick(e.clientX, e.clientY);
-  }
-});
-
-clickCatcher.addEventListener("contextmenu", e => {
-  console.log("[UI] click-catcher contextmenu");
-  e.preventDefault();
-  e.stopPropagation();
-  // mousedown hat bereits reagiert — nur blockieren
-});
 
 // Document contextmenu fallback disabled to avoid duplicate handling.
 // document.addEventListener("contextmenu", e => {
@@ -522,6 +700,17 @@ ctxMenu.querySelectorAll(".ctx-item").forEach(el => {
       case "toggle-resume":
         state.resumeEnabled = !state.resumeEnabled;
         saveSession();
+        break;
+      case "toggle-log-tabs":
+        state.showLogTabs = !state.showLogTabs;
+        updateLogTabVisibility();
+        saveSession();
+        break;
+      case "toggle-window-decoration":
+        state.windowDecoration = !state.windowDecoration;
+        updateWindowDecorationDragState();
+        saveSession();
+        api.setWindowDecoration(state.windowDecoration);
         break;
       case "switch-profile":  switchToLogin();      break;
       case "fullscreen":
@@ -583,6 +772,8 @@ console.log("[BOOT] renderer startup");
 
   api.onResize(() => sendBounds());
   window.addEventListener("resize", sendBounds);
+  initWindowDrag();
+  initWindowResize();
 
   api.onPlaying(({ title }) => {
     console.log("[UI] onPlaying:", title);
@@ -649,6 +840,15 @@ console.log("[BOOT] renderer startup");
 
   try {
     await loadProfilesFromDisk();
+    updateLogTabVisibility();
+    const session = loadSession();
+    updateWindowDecorationDragState();
+    if (session) {
+      api.setWindowDecoration(state.windowDecoration).catch(() => {});
+    }
+    if (session && state.windowBounds) {
+      api.setWindowBounds(state.windowBounds).catch(() => {});
+    }
     if (state.activeProfile) {
       console.log("[PROFILE] auto login with active profile", state.activeProfile.id);
       await connectWithProfile(state.activeProfile, 15000, true);
@@ -661,9 +861,15 @@ console.log("[BOOT] renderer startup");
 
   // Close-Buttons
   $("btn-close-sidebar").addEventListener("click", () => setUI("sidebar", false));
+  $("btn-minimize").addEventListener("click", () => api.minimizeWindow());
+  $("btn-maximize").addEventListener("click", () => api.maximizeWindow());
+  $("btn-close-win").addEventListener("click", () => api.closeWindow());
 
   // Tab-Leiste: Klick öffnet/schließt Info-Panel
   $("panel-tab-bar").addEventListener("click", (e) => {
+    if (e.target.closest("#btn-switch-profile") || e.target.closest(".osd-checkbox")) {
+      return;
+    }
     const ptab = e.target.closest(".ptab");
     if (ptab) {
       const panel = ptab.dataset.panel;
@@ -682,7 +888,13 @@ console.log("[BOOT] renderer startup");
     // Klick auf Toggle-Icon oder leere Fläche → auf/zuklappen
     toggleUI("info");
   });
-  $("btn-switch-profile").addEventListener("click", switchToLogin);
+  $("btn-switch-profile").addEventListener("click", (e) => {
+    e.stopPropagation();
+    switchToLogin();
+  });
+
+  _rendererReady = true;
+  flushPendingPlay();
 })();
 
 // ── Profil wechseln ───────────────────────────────────────────────────────────
@@ -778,6 +990,14 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     $("vol-slider").value = String(storedVolume);
     $("vol-val").textContent = storedVolume;
     api.setVolume(storedVolume).catch(() => {});
+    updateLogTabVisibility();
+    updateWindowDecorationDragState();
+    if (session) {
+      api.setWindowDecoration(state.windowDecoration).catch(() => {});
+    }
+    if (session && state.windowBounds) {
+      api.setWindowBounds(state.windowBounds).catch(() => {});
+    }
     if (session && state.resumeEnabled) {
       const mode = session.mode || "live";
       state.mode = mode;
@@ -1229,6 +1449,33 @@ async function renderChunked(container, items, buildItem, chunkSize = 80, instan
   if (showOverlay) hideRenderOverlay();
 }
 
+function getChannelSubtitle(ch) {
+  if (typeof ch.now_playing_title === "string" && ch.now_playing_title.trim()) {
+    return ch.now_playing_title;
+  }
+  if (typeof ch.now_playing !== "undefined") {
+    if (Number(ch.now_playing) === 1 && typeof ch.title === "string" && ch.title.trim()) {
+      return XtreamClient.decodeEPG(ch.title);
+    }
+  }
+  return ch.epg_channel_id || "Live";
+}
+
+async function refreshChannelNowPlayingTitle(ch) {
+  if (!state.client || ch._nowPlayingTitleLoaded) return;
+  ch._nowPlayingTitleLoaded = true;
+  try {
+    const entries = await state.client.getEPG(ch.stream_id, 20);
+    if (!Array.isArray(entries)) return;
+    const current = entries.find(entry => entry && (Number(entry.now_playing) === 1 || String(entry.now_playing) === "1"));
+    if (!current || !current.title) return;
+    ch.now_playing_title = XtreamClient.decodeEPG(current.title);
+    const label = document.querySelector(`.ch-item[data-stream-id="${ch.stream_id}"] .ch-now`);
+    if (label) label.textContent = ch.now_playing_title;
+  } catch (err) {
+    console.warn("[EPG] failed to refresh now_playing title for stream", ch.stream_id, err);
+  }
+}
 
 function renderChannels(channels, cached = false) {
   const cl=$("ch-list");
@@ -1245,6 +1492,7 @@ function renderChannels(channels, cached = false) {
     </div>`;
   }, 200, cached).then(() => {
     cl.querySelectorAll(".ch-item").forEach(el=>el.addEventListener("click",()=>selectChannel(state.filtered[+el.dataset.idx])));
+    maybePlaySelectedItem();
   });
 }
 
@@ -1268,7 +1516,7 @@ async function selectChannel(ch) {
   const url=state.client.liveUrl(ch.stream_id);
   state.lastPlayInfo = { url, title: ch.name };
   console.log("[SELECT] channel:", ch.name);
-  api.play(url, ch.name).catch(err => console.error("[PLAY ERROR]", err));
+  queuePlay(url, ch.name);
 }
 
 // ── EPG ───────────────────────────────────────────────────────────────────────
@@ -1877,9 +2125,10 @@ function renderVODList(items, cached = false) {
           console.warn("[VOD] get_vod_info failed", err);
           renderVODInfoPanel(null);
         }
-        api.play(url,v.name).catch(err => console.error("[PLAY ERROR]", err));
+        queuePlay(url, v.name);
       });
     });
+    maybePlaySelectedItem();
   });
 }
 
@@ -2004,10 +2253,7 @@ async function openSeries(series, preserveEpisodeId = false) {
           $("overlay-title").textContent=el.dataset.title;
           console.log("[SELECT] series:", el.dataset.title);
           renderSeriesInfoPanel(state.currentSeriesInfo, findEpisodeFromSeriesInfo(info, el.dataset.epId));
-          api.play(url,el.dataset.title).catch(playErr => {
-            console.error("[PLAY ERROR]", playErr);
-            cl.innerHTML=`<div class="cat-item" style="color:var(--red);padding:12px">Fehler beim Abspielen: ${playErr.message}</div>`;
-          });
+          queuePlay(url, el.dataset.title);
         } catch(playErr) {
           console.error("[PLAY ERROR]", playErr);
           // Zeige Fehler im UI, ohne die gesamte UI zum Crash zu bringen
@@ -2092,6 +2338,7 @@ function renderRadioList(items, cached = false) {
   }, 200, cached).then(() => {
     cl.querySelectorAll(".ch-item").forEach(el =>
       el.addEventListener("click", () => selectRadio(state.filtered[+el.dataset.idx])));
+    maybePlaySelectedItem();
   });
 }
 
@@ -2119,7 +2366,7 @@ async function selectRadio(ch) {
   const url = state.client.liveUrl(ch.stream_id);
   state.lastPlayInfo = { url, title: ch.name };
   console.log("[SELECT] radio:", ch.name);
-  await api.play(url, ch.name);
+  queuePlay(url, ch.name);
 }
 
 // ── Search ────────────────────────────────────────────────────────────────────

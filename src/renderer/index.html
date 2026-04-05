@@ -66,6 +66,16 @@
       </div>
     </div>
   </div>
+  <div id="resize-handles" class="resize-handles">
+    <div class="resize-handle resize-n" data-dir="n"></div>
+    <div class="resize-handle resize-s" data-dir="s"></div>
+    <div class="resize-handle resize-w" data-dir="w"></div>
+    <div class="resize-handle resize-e" data-dir="e"></div>
+    <div class="resize-handle resize-nw" data-dir="nw"></div>
+    <div class="resize-handle resize-ne" data-dir="ne"></div>
+    <div class="resize-handle resize-sw" data-dir="sw"></div>
+    <div class="resize-handle resize-se" data-dir="se"></div>
+  </div>
 
   <!-- OSD oben -->
   <div id="osd-top" class="osd-top">
@@ -80,10 +90,11 @@
       <span class="status-dot" id="status-dot"></span>
       <span id="status-text">Bereit</span>
     </div>
-    <label class="osd-checkbox" title="Rechtsklick-Menü aktivieren">
-      <input type="checkbox" id="chk-ctx-menu" /><span>Menü</span>
-    </label>
-    <button id="btn-switch-profile" class="osd-btn" title="Profil wechseln">⇄</button>
+    <div class="window-controls">
+      <button id="btn-minimize" class="osd-btn" title="Minimieren">–</button>
+      <button id="btn-maximize" class="osd-btn" title="Maximieren">▢</button>
+      <button id="btn-close-win" class="osd-btn close" title="Schließen">✕</button>
+    </div>
   </div>
 
   <!-- Sidebar -->
@@ -112,11 +123,15 @@
       <button class="ptab active" data-panel="now-next">EPG</button>
       <button id="btn-epg-refresh" class="ctrl sm epg-tab-refresh" title="EPG aktualisieren">↻</button>
       <button class="ptab" data-panel="stream-info">Stream-Info</button>
-      <button class="ptab" data-panel="renderer-log">Renderer-Log</button>
-      <button class="ptab" data-panel="epg-log">EPG-Log</button>
-      <button class="ptab" data-panel="log">mpv-Log</button>
-      <button class="ptab" data-panel="debug-log">Debug-Log</button>
-      <span id="panel-toggle-icon" style="margin-left:auto;padding:0 12px;font-size:11px;color:var(--text2);font-family:var(--mono);display:flex;align-items:center">▲</span>
+      <button class="ptab log-tab" data-panel="renderer-log">Renderer-Log</button>
+      <button class="ptab log-tab" data-panel="epg-log">EPG-Log</button>
+      <button class="ptab log-tab" data-panel="log">mpv-Log</button>
+      <button class="ptab log-tab" data-panel="debug-log">Debug-Log</button>
+      <label class="osd-checkbox" title="Rechtsklick-Menü aktivieren">
+        <input type="checkbox" id="chk-ctx-menu" /><span>Menü</span>
+      </label>
+      <button id="btn-switch-profile" class="osd-btn" title="Profil wechseln">⇄</button>
+      <span id="panel-toggle-icon" class="panel-toggle-icon">▲</span>
     </div>
   </div>
 
@@ -199,6 +214,8 @@
     <div class="ctx-sep"></div>
     <div class="ctx-item" data-action="toggle-osd">🔢  OSD-Leiste</div>
     <div class="ctx-item" data-action="toggle-resume">🔄  Letzte Wiedergabe fortsetzen</div>
+    <div class="ctx-item" data-action="toggle-log-tabs">📝  Log-Tabs anzeigen</div>
+    <div class="ctx-item" data-action="toggle-window-decoration">🪟  Fensterdekoration</div>
     <div class="ctx-sep"></div>
     <div class="ctx-item" data-action="switch-profile">⇄  Profil wechseln</div>
     <div class="ctx-item" data-action="fullscreen">⛶  Vollbild</div>
