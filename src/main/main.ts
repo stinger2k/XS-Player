@@ -95,6 +95,7 @@ class MpvManager {
   private lastPlayTitle: string = "";
   private _playing = false;   // Guard: verhindert doppelten play()-Aufruf
   private _mpvHidden = false; // true wenn mpv nach stopStream ausgeblendet ist
+  private _quitting = false;  // true während quit() läuft → kein Auto-Restart
   private parentCheckInterval: ReturnType<typeof setInterval> | null = null;
   private electronHwndCache: string | null = null;
   private initAbort: AbortController | null = null;
@@ -513,11 +514,24 @@ class MpvManager {
         if (m.includes("Video:") || m.includes("Audio:") || m.includes("hwdec"))
           this.emit("mpv:codec-info", m.trim());
 
+        // HTTP-Fehler: mpv gibt z.B. "[http] HTTP error 403" oder
+        // "Failed to open ... HTTP error 404" aus — kein Crash, aber
+        // _playing muss zurückgesetzt werden damit der nächste Kanal
+        // nicht durch den Dedup-Guard blockiert wird.
+        const httpErrorMatch = m.match(/HTTP\s+error\s+(\d{3})|http\s+\d{3}|Failed to open|No stream found/i);
+        if (httpErrorMatch) {
+          console.log("[MPV] HTTP-Fehler erkannt:", m.trim());
+          this._playing = false;
+          this.emit("mpv:error", { message: "Stream-Fehler: " + m.trim().split("\n")[0] });
+        }
+
         // Auto-Restart bei "Stream ends prematurely"
         if (m.includes("Stream ends prematurely") && this.lastPlayUrl) {
           console.log("[MPV] Stream ends prematurely → auto-restart");
+          this._playing = false;
           setTimeout(() => {
             if (this.lastPlayUrl) {
+              this._playing = true;
               this.sendIpc({ command: ["loadfile", this.lastPlayUrl, "replace"] });
             }
           }, 1000);
@@ -531,9 +545,35 @@ class MpvManager {
     proc.on("exit", (code) => {
       try {
         console.log("[MPV] Beendet (" + code + ")");
-        this.emit("mpv:stopped", { code });
-        this.process = null; this.mpvHwnd = null; this.embedded = false;
+        // Nur State der gestorbenen Instanz räumen — kein globales Reset.
+        // Wenn mpv unerwartet stirbt, versuchen wir einmalig einen Neustart.
+        // Keinen neuen Spawn hier direkt auslösen (verhindert Endlosschleife),
+        // stattdessen State bereinigen damit der nächste play()-Aufruf
+        // eine saubere init() auslöst.
+        const wasPlaying = this._playing;
+        const wasOwnProcess = !this.existingPid && !this._quitting;
+        this.process = null;
+        this.mpvHwnd = null;
+        this.embedded = false;
+        this._playing = false;
+        this._mpvHidden = false;
+        this.electronHwndCache = null;
         this.stopParentCheck();
+        this.emit("mpv:stopped", { code });
+        // Automatischer Neustart nur wenn mpv unerwartet abbrach,
+        // wir die Instanz selbst gestartet haben und quit() nicht läuft.
+        if (wasPlaying && wasOwnProcess) {
+          console.log("[MPV] Unerwarteter Exit während Wiedergabe — starte mpv neu");
+          setTimeout(() => this.init().then(() => {
+            if (this.lastPlayUrl) {
+              this.sleep(200).then(() => {
+                this.sendIpc({ command: ["loadfile", this.lastPlayUrl, "replace"] });
+                this._playing = true;
+                this.emit("mpv:playing", { url: this.lastPlayUrl, title: this.lastPlayTitle });
+              });
+            }
+          }).catch(e => console.warn("[MPV] Neustart nach Exit fehlgeschlagen:", e)), 500);
+        }
       } catch {}
     });
     proc.on("error", (e: any) => {
@@ -566,23 +606,36 @@ class MpvManager {
   // ── Play: Stream per IPC loadfile wechseln (kein Neustart!) ───────────────
 
   async play(url: string, title: string = ""): Promise<void> {
-    // Dedup: wenn derselbe URL gerade läuft, ignorieren
+    // Dedup: wenn exakt derselbe URL schon aktiv abgespielt wird, ignorieren.
+    // _playing wird bei HTTP-Fehler zurückgesetzt → kein ewiger Deadlock.
     if (this._playing && url === this.lastPlayUrl) {
       console.log("[MPV] play: SKIP (already playing same URL)");
       return;
     }
     this.lastPlayUrl = url;
     this.lastPlayTitle = title;
+    // _playing auf false setzen bis loadfile bestätigt ist, damit ein
+    // Folgeaufruf für dieselbe URL nicht geblockt wird (z.B. nach Fehler).
+    this._playing = false;
     console.log("[MPV] play:", url);
 
+    // mpv-Prozess fehlt komplett → frisch initialisieren
     if (!this.process && !this.existingPid) {
-      console.log("[MPV] play: kein Prozess, init…");
-      console.log("[PLAY] mpv nicht bereit, initialisiere…");
+      console.log("[MPV] play: kein Prozess — initialisiere…");
       await this.init();
-      await this.sleep(100);
+      await this.sleep(200);
     }
 
-    // Re-embed prüfen falls nötig
+    // Prozess läuft, aber IPC-Socket noch nicht erreichbar → kurz warten
+    if (this.process || this.existingPid) {
+      const ipcOk = await this.isIpcAvailable(300);
+      if (!ipcOk) {
+        console.log("[MPV] play: IPC noch nicht bereit, warte 300 ms…");
+        await this.sleep(300);
+      }
+    }
+
+    // HWND vorhanden aber embed verloren → re-embed (z.B. nach OS-Fenster-Move)
     if (this.mpvHwnd && !this.embedded) {
       console.log("[MPV] play: re-embed needed");
       const electronHwnd = this.getElectronHwnd();
@@ -593,10 +646,11 @@ class MpvManager {
       }
     }
 
-    // mpv sichtbar machen nur wenn eingebettet UND nach stopStream versteckt
+    // mpv nach stopStream wieder sichtbar machen
     if (this._mpvHidden && this.embedded) {
       this.showMpv();
     }
+
     // Unpause falls pausiert
     this.sendIpc({ command: ["set_property", "pause", false] });
 
@@ -728,6 +782,7 @@ class MpvManager {
   }
 
   quit(): Promise<void> {
+    this._quitting = true;
     this.stopParentCheck();
     return new Promise(resolve => {
       const proc = this.process;

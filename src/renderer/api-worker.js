@@ -74,7 +74,7 @@ function xmltvTimeToUnix(timeValue) {
   if (!timeValue) return 0;
   if (timeValue instanceof Date) return Math.floor(timeValue.getTime() / 1000);
   const s = String(timeValue).trim();
-  const m = s.match(/^([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})(?:([+-])([0-9]{2})([0-9]{2})?|Z)?$/i);
+  const m = s.match(/^([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})\s*(?:([+-])([0-9]{2}):?([0-9]{2})?|Z)?$/i);
   if (!m) return 0;
   const year = parseInt(m[1], 10);
   const month = parseInt(m[2], 10) - 1;
@@ -100,6 +100,7 @@ function parseFullXmltv(xmlText) {
     const startTs = xmltvTimeToUnix(prog.start);
     const stopTs = xmltvTimeToUnix(prog.stop);
     if (startTs <= 0 || stopTs <= 0 || stopTs <= startTs) return entries;
+    // XMLTV-Titel sind bereits Klartext (NICHT Base64)
     entries.push({
       start_timestamp: startTs,
       stop_timestamp: stopTs,

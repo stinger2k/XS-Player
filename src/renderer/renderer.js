@@ -7,7 +7,7 @@
 // Parser-Funktion für xmltv.php-Ausgabe (DOMParser im Renderer)
 function parseXmltv(xmlText) {
   try {
-    const parser = new DOMParser();
+    const parser = new DOMParser();apply
     const doc = parser.parseFromString(xmlText, "application/xml");
     if (!doc || !doc.documentElement || doc.querySelector("parsererror")) {
       throw new Error("XMLTV parse error");
@@ -1020,7 +1020,7 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
             if (mode === "vod") renderVODList(state.filtered);
             else if (mode === "series") renderSeriesList(state.filtered);
             else if (mode === "radio") renderRadioList(state.filtered);
-            else renderChannels(state.filtered);
+            else renderChannels(state.filtered).catch(err => console.error("[renderChannels]", err));
           }
 
           let resumed = false;
@@ -1312,7 +1312,7 @@ async function restoreCategoryAndScroll() {
     if (state.mode === "vod") renderVODList(state.filtered, true);
     else if (state.mode === "series") renderSeriesList(state.filtered, true);
     else if (state.mode === "radio") renderRadioList(state.filtered, true);
-    else renderChannels(state.filtered, true);
+    else renderChannels(state.filtered, true).catch(err => console.error("[renderChannels]", err));
   }
   if (state.mode === "series") await maybeOpenActiveSeries();
   // Zum aktiven Kanal scrollen (Delay für renderChunked)
@@ -1328,7 +1328,7 @@ async function loadLiveChannels() {
     const c = state._apiCache.live;
     state.categories = c.cats; state.channels = c.streams;
     state.filtered = state.selCat ? c.streams.filter(ch => ch.category_id === state.selCat) : c.streams;
-    renderCats(c.cats); renderChannels(state.filtered, true);
+    renderCats(c.cats); renderChannels(state.filtered, true).catch(err => console.error("[renderChannels]", err));
     return;
   }
   showRenderOverlay("Lade Live-Kanäle…");
@@ -1337,7 +1337,7 @@ async function loadLiveChannels() {
     console.log("[LOAD] live: " + streams.length + " Kanäle geladen");
     state._apiCache.live = { cats, streams };
     state.categories=cats; state.channels=streams; state.filtered=streams;
-    renderCats(cats); renderChannels(streams);
+    renderCats(cats); renderChannels(streams).catch(err => console.error("[renderChannels]", err));
   } catch (err) {
     $("ch-list").innerHTML='<div class="cat-item" style="color:var(--red);padding:12px">Fehler beim Laden</div>';
     console.error(err);
@@ -1365,7 +1365,7 @@ function renderCats(cats) {
       if (state.mode === "series") renderSeriesList(state.filtered);
       else if (state.mode === "vod") renderVODList(state.filtered);
       else if (state.mode === "radio") renderRadioList(state.filtered);
-      else renderChannels(state.filtered);
+      else renderChannels(state.filtered).catch(err => console.error("[renderChannels]", err));
       // Nach Render: zum aktuell spielenden Kanal scrollen
       scrollToActiveChannel();
       scrollToActiveCategory();
@@ -1449,51 +1449,194 @@ async function renderChunked(container, items, buildItem, chunkSize = 80, instan
   if (showOverlay) hideRenderOverlay();
 }
 
-function getChannelSubtitle(ch) {
-  if (typeof ch.now_playing_title === "string" && ch.now_playing_title.trim()) {
-    return ch.now_playing_title;
+// ── Zeitfenster-EPG Logik: Vergleiche start/end mit aktueller Zeit ──
+
+function parseEPGTimestamp(val) {
+  if (!val) return null;
+  // Unterstützt Unix-Timestamps und ISO-Strings
+  const num = Number(val);
+  if (!isNaN(num) && num > 0) {
+    if (num < 1e10) return num * 1000; // Unix-Sekunden → Millisekunden
+    return num; // Millisekunden
   }
-  if (typeof ch.now_playing !== "undefined") {
-    if (Number(ch.now_playing) === 1 && typeof ch.title === "string" && ch.title.trim()) {
-      return XtreamClient.decodeEPG(ch.title);
+  // ISO-String oder anderes Format
+  try {
+    return new Date(String(val)).getTime();
+  } catch {
+    return null;
+  }
+}
+
+function getEPGEntryAtNow(entries) {
+  if (!Array.isArray(entries) || !entries.length) return null;
+  const now = Date.now();
+  
+  // Finde den Eintrag bei dem: start <= now < end
+  for (const entry of entries) {
+    if (!entry) continue;
+    
+    const startMs = parseEPGTimestamp(entry.start);
+    const endMs = parseEPGTimestamp(entry.end);
+    
+    if (startMs === null || endMs === null) continue;
+    
+    // Zeitfenster-Check mit Puffer (±1 Sekunde für Rounding-Fehler)
+    if (startMs - 1000 <= now && now < endMs + 1000) {
+      return entry;
     }
   }
-  return ch.epg_channel_id || "Live";
+  
+  return null;
 }
 
-async function refreshChannelNowPlayingTitle(ch) {
-  if (!state.client || ch._nowPlayingTitleLoaded) return;
-  ch._nowPlayingTitleLoaded = true;
+async function getChannelSubtitle(ch) {
+  // SCHRITT 1: epgStore zuerst (kein Netzwerk nötig)
+  if (_epgStoreReady && ch.epg_channel_id) {
+    const entries = getEPGForChannel(ch.epg_channel_id);
+    const now = Date.now() / 1000;
+    const active = entries.find(e => now >= e.start && now < e.stop);
+    if (active) {
+      // Dekodiere nur wenn es möglich Base64 ist (API-EPG)
+      let title = active.title || "";
+      if (title && /^[A-Za-z0-9+/]*={0,2}$/.test(title)) {
+        title = XtreamClient.decodeEPG(title);
+      }
+      // Rückgabe nur wenn nicht leer, sonst Fallback
+      if (title && title !== "[Ungültige Zeichenfolge]") return title;
+    }
+  }
+
+  // Von Cache aus gecachtem _epgData nutzen, falls verfügbar
+  if (ch._epgData && Array.isArray(ch._epgData) && ch._epgData.length > 0) {
+    const current = getEPGEntryAtNow(ch._epgData);
+    if (current && current.title) {
+      return XtreamClient.decodeEPG(current.title);
+    }
+  }
+
+  // Fallback: API abrufen (nur wenn nicht gecacht)
+  if (!state.client || !ch.stream_id) {
+    return ch.epg_channel_id || "Live";
+  }
+
   try {
-    const entries = await state.client.getEPG(ch.stream_id, 20);
-    if (!Array.isArray(entries)) return;
-    const current = entries.find(entry => entry && (Number(entry.now_playing) === 1 || String(entry.now_playing) === "1"));
-    if (!current || !current.title) return;
-    ch.now_playing_title = XtreamClient.decodeEPG(current.title);
-    const label = document.querySelector(`.ch-item[data-stream-id="${ch.stream_id}"] .ch-now`);
-    if (label) label.textContent = ch.now_playing_title;
+    const entries = await state.client.getEPG(ch.stream_id, 50);
+    if (!Array.isArray(entries) || !entries.length) {
+      return ch.epg_channel_id || "Live";
+    }
+
+    // Cache speichern
+    ch._epgData = entries;
+    ch._epgLastFetch = Date.now();
+
+    // Finde Eintrag im aktuellen Zeitfenster
+    const current = getEPGEntryAtNow(entries);
+    if (current && current.title) {
+      return XtreamClient.decodeEPG(current.title);
+    }
+
+    return ch.epg_channel_id || "Live";
   } catch (err) {
-    console.warn("[EPG] failed to refresh now_playing title for stream", ch.stream_id, err);
+    console.warn("[getChannelSubtitle] API-Abfrage fehlgeschlagen für stream_id", ch.stream_id, err);
+    return ch.epg_channel_id || "Live";
   }
 }
 
-function renderChannels(channels, cached = false) {
+// ── Background-EPG-Updater: Alle 60s EPG aktualisieren ──
+
+let _epgUpdateTasks = new Map(); // stream_id -> { timer, lastSubtitle }
+let _epgGlobalUpdateInterval = null;
+
+function startEPGAutoUpdater() {
+  if (_epgGlobalUpdateInterval) return;
+  
+  console.log("[EPG-UPDATER] Started (60s interval)");
+  _epgGlobalUpdateInterval = setInterval(async () => {
+    if (!state.channels || !state.channels.length) return;
+    
+    // Alle sichtbaren Kanäle durchlaufen und asynchron updaten
+    for (const ch of state.channels) {
+      if (!ch.stream_id) continue;
+      
+      // Nur updateren falls nicht zu alt gecacht
+      const now = Date.now();
+      const age = ch._epgLastFetch ? (now - ch._epgLastFetch) : Infinity;
+      if (age < 50000) continue; // Weniger als 50s alt: skippen
+      
+      updateChannelEPGAsync(ch);
+    }
+  }, 60000); // 60 Sekunden
+}
+
+function stopEPGAutoUpdater() {
+  if (_epgGlobalUpdateInterval) {
+    clearInterval(_epgGlobalUpdateInterval);
+    _epgGlobalUpdateInterval = null;
+    console.log("[EPG-UPDATER] Stopped");
+  }
+}
+
+async function updateChannelEPGAsync(ch) {
+  if (!state.client || !ch.stream_id) return;
+  
+  try {
+    // Abrufen ohne zu blocken
+    const entries = await state.client.getEPG(ch.stream_id, 50);
+    if (!Array.isArray(entries) || !entries.length) return;
+    
+    // Neuen Subtitle berechnen
+    const current = getEPGEntryAtNow(entries);
+    const newSubtitle = (current && current.title) 
+      ? XtreamClient.decodeEPG(current.title)
+      : ch.epg_channel_id || "Live";
+    
+    // Nur aktualisieren wenn sich der Subtitle geändert hat
+    const oldSubtitle = ch.now_playing_title || (ch.epg_channel_id || "Live");
+    if (newSubtitle === oldSubtitle) {
+      ch._epgData = entries;
+      ch._epgLastFetch = Date.now();
+      return; // Keine UI-Änderung nötig
+    }
+    
+    // Cache + State aktualisieren
+    ch._epgData = entries;
+    ch._epgLastFetch = Date.now();
+    ch.now_playing_title = newSubtitle;
+    
+    // NUR das Subtitle-Label aktualisieren (nicht whole DOM)
+    const label = document.querySelector(`.ch-item[data-stream-id="${ch.stream_id}"] .ch-now`);
+    if (label && label.textContent !== newSubtitle) {
+      label.textContent = newSubtitle;
+    }
+  } catch (err) {
+    console.warn("[EPG-UPDATER] Fehler für stream_id", ch.stream_id, err);
+  }
+}
+
+async function renderChannels(channels, cached = false) {
   const cl=$("ch-list");
   if(!channels.length){cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Kanäle</div>';return;}
-  renderChunked(cl, channels, (ch, i) => {
+
+  // 1. Zunächst mit Placeholder rendern
+  await renderChunked(cl, channels, (ch, i) => {
     const abbr=ch.name.replace(/[^A-Z0-9]/gi,"").slice(0,3).toUpperCase()||"CH";
     const hue=(ch.stream_id*47)%360;
     const isPlaying = state.selCh === ch.stream_id;
-    return `<div class="ch-item has-num${isPlaying?" active":""}" data-idx="${i}">
+    return `<div class="ch-item has-num${isPlaying?" active":""}" data-idx="${i}" data-stream-id="${ch.stream_id}">
       <span class="ch-num">${isPlaying ? "▶" : ch.num}</span>
       ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
-      <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now">${ch.epg_channel_id||"Live"}</div></div>
+      <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now">–</div></div>
       <div class="live-dot"></div>
     </div>`;
-  }, 200, cached).then(() => {
-    cl.querySelectorAll(".ch-item").forEach(el=>el.addEventListener("click",()=>selectChannel(state.filtered[+el.dataset.idx])));
-    maybePlaySelectedItem();
-  });
+  }, 200, cached);
+
+  cl.querySelectorAll(".ch-item").forEach(el=>el.addEventListener("click",()=>selectChannel(state.filtered[+el.dataset.idx])));
+  maybePlaySelectedItem();
+
+  // 2. Subtitel in einem Rutsch befüllen (nur sichtbare Channels dieser Kategorie)
+  if (_epgStoreReady) {
+    refreshAllChannelSubtitlesChunked(channels);
+  }
 }
 
 async function selectChannel(ch) {
@@ -1506,7 +1649,16 @@ async function selectChannel(ch) {
   $("overlay-title").textContent = ch.name; $("overlay-sub").textContent = "Startet…";
   $("ch-list").querySelectorAll(".ch-item").forEach(el => el.classList.remove("active"));
   const idx = state.filtered.findIndex(c => c.stream_id === ch.stream_id);
-  $("ch-list").querySelectorAll(".ch-item")[idx]?.classList.add("active");
+  const activeEl = $("ch-list").querySelectorAll(".ch-item")[idx];
+  if (activeEl) {
+    activeEl.classList.add("active");
+    // EPG-Titel sofort in Label schreiben falls Store bereits bereit
+    if (_epgStoreReady) {
+      const subtitle = await getChannelSubtitle(ch);
+      const label = activeEl.querySelector(".ch-now");
+      if (label) label.textContent = subtitle;
+    }
+  }
   $("inf-codec").textContent = "H.264 / NV12"; $("inf-audio").textContent = "AAC";
   $("inf-proto").textContent = "Auto"; $("inf-gpu").textContent = "DXVA2 / VAAPI";
   $("inf-profile").textContent = "–";
@@ -1580,8 +1732,15 @@ function parseAPIEpg(listings) {
     const ch = e.channel_id || "";
     const start = +e.start_timestamp || 0;
     const stop = +e.stop_timestamp || 0;
-    const title = e.title ? XtreamClient.decodeEPG(e.title) : "";
-    const desc = e.description ? XtreamClient.decodeEPG(e.description) : "";
+    // Dekodiere nur wenn Base64-ähnlich
+    let title = e.title || "";
+    if (title && /^[A-Za-z0-9+/]*={0,2}$/.test(title)) {
+      title = XtreamClient.decodeEPG(title);
+    }
+    let desc = e.description || "";
+    if (desc && /^[A-Za-z0-9+/]*={0,2}$/.test(desc)) {
+      desc = XtreamClient.decodeEPG(desc);
+    }
     const imdbId = e.imdb_id || e.imdbid || e.imdb || e.imdbID || e.imdbId || "";
     const imdbRating = e.imdb_rating || e.imdbRating || e.imdb_score || e.rating || "";
     const imdbUrl = e.imdb_url || e.imdburl || e.imdb_link || "";
@@ -1649,8 +1808,9 @@ async function initEPGStore() {
           if (!ch) return;
           const start = +e.start_timestamp || 0;
           const stop = +e.stop_timestamp || 0;
-          const title = e.title ? XtreamClient.decodeEPG(e.title) : "";
-          const desc = e.description ? XtreamClient.decodeEPG(e.description) : "";
+          // Titel sind bereits im Worker dekodiert, nicht nochmal dekodieren!
+          const title = e.title || "";
+          const desc = e.description || "";
           if (!start) return;
           if (!xmltvMap.has(ch)) xmltvMap.set(ch, []);
           xmltvMap.get(ch).push({ start, stop, title, description: desc });
@@ -1678,10 +1838,115 @@ async function initEPGStore() {
   _epgStoreReady = true;
   epgLog("[EPG-STORE] Fertig: " + epgStore.size + " Kanaleinträge empfangen und zusammengeführt");
 
+  // Alle sichtbaren Kanal-Labels in der Senderliste mit aktivem EPG-Titel befüllen
+  if (state.mode === "live") {
+    refreshAllChannelSubtitles();
+  }
+
   if (_epgStreamId && _epgChannelId) {
     epgLog("[EPG-STORE] Auto-Reload EPG für " + _epgChannelId);
     loadEPG(_epgStreamId);
   }
+}
+
+// Aktualisiert .ch-now aller sichtbaren Live-Kanal-Elemente aus dem epgStore
+
+// SCHRITT 3: Chunked-Refresh für Senderlisten-Labels (requestIdleCallback)
+// Wenn channels übergeben: nur die (sichtbar in Kategorie)
+// Sonst: alle Channels in #ch-list (alle Kategorien)
+// Updates passieren SOFORT pro Chunk (Echtzeit-Rendering)
+function refreshAllChannelSubtitlesChunked(channels = null) {
+  if (!_epgStoreReady || state.mode !== "live") return;
+  const now = Date.now() / 1000;
+  const CHUNK_SIZE = 30; // Items pro Chunk
+
+  // Liste der zu verarbeitenden Channels bestimmen
+  let toProcess = [];
+  if (Array.isArray(channels) && channels.length) {
+    // Nur die übergebenen Channels verarbeiten (schnell!)
+    toProcess = channels;
+  } else {
+    // Fallback: alle DOM-Elemente durchlaufen
+    toProcess = Array.from(document.querySelectorAll("#ch-list .ch-item[data-stream-id]"))
+      .map(el => {
+        const streamId = +el.dataset.streamId;
+        return state.channels.find(c => c.stream_id === streamId);
+      })
+      .filter(ch => ch);
+  }
+
+  let offset = 0;
+  let chunkCount = 0;
+
+  function processChunk(deadline) {
+    const chunkStartIdx = offset;
+    let itemsInChunk = 0;
+
+    // Verarbeite Items bis zum nächsten Chunk-Limit oder Idle-Zeit knapp
+    while (offset < toProcess.length && itemsInChunk < CHUNK_SIZE) {
+      if (deadline && deadline.timeRemaining() < 1) break;
+
+      const ch = toProcess[offset++];
+      if (!ch || !ch.epg_channel_id) continue;
+
+      const entries = getEPGForChannel(ch.epg_channel_id);
+      const active = entries.find(e => now >= e.start && now < e.stop);
+
+      let displayTitle = "";
+      if (active && active.title) {
+        // Dekodiere nur wenn Base64-ähnlich (API-EPG, nicht XMLTV)
+        if (/^[A-Za-z0-9+/]*={0,2}$/.test(active.title)) {
+          displayTitle = XtreamClient.decodeEPG(active.title);
+        } else {
+          // XMLTV: bereits Klartext
+          displayTitle = active.title;
+        }
+      }
+
+      // Fallback auf channel_id wenn kein gültiger Titel
+      if (!displayTitle || displayTitle === "[Ungültige Zeichenfolge]") {
+        displayTitle = ch.epg_channel_id || ch.name || "Live";
+      }
+
+      const el = document.querySelector(`#ch-list .ch-item[data-stream-id="${ch.stream_id}"]`);
+      if (!el) continue;
+
+      const label = el.querySelector(".ch-now");
+      if (label && label.textContent !== displayTitle) {
+        // ECHTZEIT-UPDATE: Sofort rendern nach jedem Item
+        label.textContent = displayTitle;
+        ch.now_playing_title = displayTitle;
+        itemsInChunk++;
+      }
+    }
+
+    chunkCount++;
+    const totalProcessed = offset;
+    const percentComplete = ((totalProcessed / toProcess.length) * 100).toFixed(0);
+
+    // Nächsten Chunk schedulen wenn noch Items pending
+    if (offset < toProcess.length) {
+      if (typeof requestIdleCallback !== "undefined") {
+        requestIdleCallback(processChunk, { timeout: 500 });
+      } else {
+        // Fallback: sofort weitermachen (kein Yield)
+        processChunk(null);
+      }
+    } else {
+      // Alle fertig
+      console.log(`[EPG-REFRESH] Alle ${toProcess.length} Labels in ${chunkCount} Chunks aktualisiert`);
+    }
+  }
+
+  if (typeof requestIdleCallback !== "undefined") {
+    requestIdleCallback(processChunk, { timeout: 500 });
+  } else {
+    setTimeout(() => processChunk(null), 0);
+  }
+}
+
+function refreshAllChannelSubtitles() {
+  refreshAllChannelSubtitlesChunked();
 }
 
 function getEPGForChannel(channelId) {
@@ -1721,7 +1986,13 @@ async function loadEPG(streamId) {
 
     const entries = await state.client.getEPG(streamId, 50);
     epgLog("[EPG] " + entries.length + " Einträge empfangen");
-    _epgEntries = entries;
+    // Normalisiere sofort: API-EPG hat start/stop als Zahlen, konvertiere zu start_timestamp/stop_timestamp
+    const normalized = entries.map(e => ({
+      ...e,
+      start_timestamp: e.start || e.start_timestamp,
+      stop_timestamp: e.stop || e.stop_timestamp
+    }));
+    _epgEntries = normalized;
     if (!entries.length) {
       container.innerHTML = '<div class="epg-placeholder">Kein EPG verfügbar</div>';
       epgLog("[EPG] Keine Einträge");
@@ -1749,11 +2020,18 @@ async function loadEPG(streamId) {
         } else if (fullEntries.length === 0) {
           epgLog("[XMLTV] XMLTV hat keine neuen Einträge geliefert");
         } else {
-          // Merge short_epg + full_xmltv; full wins (mehr Daten / Korrekturen)
+          // Merge short_epg + full_xmltv; full wins (mehr Daten / Korrektionen)
           const map = new Map();
-          const keyFor = e => `${e.start_timestamp}|${e.stop_timestamp}`;
+          // WICHTIG: Normalisiere Felder — API hat start/stop, XMLTV auch
+          const keyFor = e => `${e.start || e.start_timestamp}|${e.stop || e.stop_timestamp}`;
           for (const entry of _epgEntries) {
-            map.set(keyFor(entry), entry);
+            // Normalisiere: sicherstelle start/stop Felder existieren
+            const normalized = {
+              ...entry,
+              start: entry.start || entry.start_timestamp,
+              stop: entry.stop || entry.stop_timestamp
+            };
+            map.set(keyFor(normalized), normalized);
           }
           const shortChannelFromEpg = (_epgEntries.find(e => e.channel_id || e.epg_channel_id) || {}).channel_id || (_epgEntries.find(e => e.channel_id || e.epg_channel_id) || {}).epg_channel_id || null;
           const channelId = shortChannelFromEpg ? String(shortChannelFromEpg).trim() : (state.currentEpgChannelId ? String(state.currentEpgChannelId).trim() : null);
@@ -1784,9 +2062,24 @@ async function loadEPG(streamId) {
 
           epgLog('[XMLTV]  gefiltert, ' + filteredFull.length +' zusätzliche Einträge gefunden für Kanal "' + maybeChannel + '"');
           for (const entry of filteredFull) {
-            map.set(keyFor(entry), entry);
+            // Normalisiere auch XMLTV-Einträge: sicherstelle BEIDE Feldtypen
+            const normalized = {
+              ...entry,
+              start: entry.start || entry.start_timestamp,
+              stop: entry.stop || entry.stop_timestamp,
+              start_timestamp: entry.start_timestamp || entry.start,
+              stop_timestamp: entry.stop_timestamp || entry.stop
+            };
+            map.set(keyFor(normalized), normalized);
           }
-          const merged = Array.from(map.values()).sort((a, b) => a.start_timestamp - b.start_timestamp);
+          // Sortiere nach normalisiertem start_timestamp-Feld
+          const merged = Array.from(map.values())
+            .map(e => ({
+              ...e,
+              start_timestamp: e.start_timestamp || e.start,
+              stop_timestamp: e.stop_timestamp || e.stop
+            }))
+            .sort((a, b) => (a.start_timestamp || 0) - (b.start_timestamp || 0));
           _epgEntries = merged;
           renderEPGEntries(container);
           epgLog('[EPG-STORE] short_epg + XMLTV gemerged, Gesamt-Einträge: ' + merged.length);
@@ -1812,8 +2105,16 @@ function renderEPGEntries(container) {
   const now = Date.now() / 1000;
   let activeFound = false;
   container.innerHTML = _epgEntries.map((e, idx) => {
-    const title = XtreamClient.decodeEPG(e.title);
-    const desc = XtreamClient.decodeEPG(e.description);
+    // Dekodiere nur Base64-ähnliche Strings (API-EPG), XMLTV ist bereits Klartext
+    let title = e.title || "";
+    if (title && /^[A-Za-z0-9+/]*={0,2}$/.test(title)) {
+      title = XtreamClient.decodeEPG(title);
+    }
+
+    let desc = e.description || "";
+    if (desc && /^[A-Za-z0-9+/]*={0,2}$/.test(desc)) {
+      desc = XtreamClient.decodeEPG(desc);
+    }
     const startTs = +e.start_timestamp;
     const endTs = +e.stop_timestamp || (startTs + 3600);
     const time = new Date(startTs * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
@@ -1836,27 +2137,53 @@ function renderEPGEntries(container) {
 }
 
 // Alle 30s die aktive EPG-Zeile aktualisieren (ohne Neuladen)
+// und Senderlisten-Labels synchronisieren wenn aktiver Eintrag wechselt
 function startEPGTimer() {
   stopEPGTimer();
   _epgTimer = setInterval(() => {
+    // EPG-Panel: aktive Zeile aktualisieren
     const container = $("epg-content");
-    if (!container || !_epgEntries.length) return;
-    const now = Date.now() / 1000;
-    const rows = container.querySelectorAll(".epg-row");
-    rows.forEach(row => {
-      const start = +row.dataset.start;
-      const end = +row.dataset.end;
-      const wasActive = row.classList.contains("epg-active");
-      const isActive = now >= start && now < end;
-      if (wasActive !== isActive) {
-        row.classList.toggle("epg-active", isActive);
-        const titleEl = row.querySelector(".epg-title");
-        if (titleEl) {
-          if (isActive) titleEl.textContent = "▶ " + titleEl.textContent;
-          else titleEl.textContent = titleEl.textContent.replace(/^▶ /, "");
+    if (container && _epgEntries.length) {
+      const now = Date.now() / 1000;
+      const rows = container.querySelectorAll(".epg-row");
+      let activeTitleChanged = false;
+      rows.forEach(row => {
+        const start = +row.dataset.start;
+        const end = +row.dataset.end;
+        const wasActive = row.classList.contains("epg-active");
+        const isActive = now >= start && now < end;
+        if (wasActive !== isActive) {
+          row.classList.toggle("epg-active", isActive);
+          const titleEl = row.querySelector(".epg-title");
+          if (titleEl) {
+            if (isActive) titleEl.textContent = "▶ " + titleEl.textContent;
+            else titleEl.textContent = titleEl.textContent.replace(/^▶ /, "");
+          }
+          if (isActive) activeTitleChanged = true;
+        }
+      });
+      // SCHRITT 4: Wenn sich der aktive Eintrag im EPG-Panel geändert hat,
+      // auch das Label des aktuell spielenden Kanals in der Liste aktualisieren
+      if (activeTitleChanged && _epgChannelId && state.selCh) {
+        const el = document.querySelector(`#ch-list .ch-item[data-stream-id="${state.selCh}"]`);
+        if (el) {
+          const ch = state.channels.find(c => c.stream_id === state.selCh);
+          if (ch && ch.epg_channel_id) {
+            const entries = getEPGForChannel(ch.epg_channel_id);
+            const now2 = Date.now() / 1000;
+            const active = entries.find(e => now2 >= e.start && now2 < e.stop);
+            if (active && active.title) {
+              const label = el.querySelector(".ch-now");
+              if (label) label.textContent = active.title;
+            }
+          }
         }
       }
-    });
+    }
+    // Senderliste: alle sichtbaren Labels auf aktuellen Stand bringen
+    if (_epgStoreReady && state.mode === "live") {
+      refreshAllChannelSubtitles();
+    }
   }, 30000);
 }
 
@@ -2378,7 +2705,7 @@ $("search").addEventListener("input", () => {
   if(state.mode==="vod")    renderVODList(state.filtered);
   else if(state.mode==="series") renderSeriesList(state.filtered);
   else if(state.mode==="radio")  renderRadioList(state.filtered);
-  else renderChannels(state.filtered);
+  else renderChannels(state.filtered).catch(err => console.error("[renderChannels]", err));
 });
 
 // ── Controls ──────────────────────────────────────────────────────────────────
