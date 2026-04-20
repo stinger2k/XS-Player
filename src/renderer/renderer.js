@@ -278,6 +278,24 @@ class XtreamClient {
   }
 }
 
+// ── Settings Menu ────────────────────────────────────────────────────────────
+
+const SETTINGS_MENU = [
+  { id: "sidebar",     label: "Sidebar anzeigen",           type: "checkbox", stateKey: "sidebar" },
+  { id: "info",        label: "Info-Panel anzeigen",        type: "checkbox", stateKey: "info" },
+  { id: "controls",    label: "Steuerung anzeigen",         type: "checkbox", stateKey: "controls" },
+  { id: "osd",         label: "OSD-Leiste anzeigen",        type: "checkbox", stateKey: "osd" },
+  { id: "sep1",        label: "",                           type: "separator" },
+  { id: "resume",      label: "Session-Wiederaufnahme",    type: "checkbox", stateKey: "resumeEnabled" },
+  { id: "window-dec",  label: "Fenster-Dekoration",        type: "checkbox", stateKey: "windowDecoration" },
+  { id: "log-tabs",    label: "Debug-Tabs anzeigen",       type: "checkbox", stateKey: "showLogTabs" },
+  { id: "sep2",        label: "",                           type: "separator" },
+  { id: "font80",      label: "Schriftgröße 80%",           type: "button", action: "font80" },
+  { id: "font100",     label: "Schriftgröße 100%",          type: "button", action: "font100" },
+  { id: "font125",     label: "Schriftgröße 125%",          type: "button", action: "font125" },
+  { id: "font150",     label: "Schriftgröße 150%",          type: "button", action: "font150" },
+];
+
 // ── State ─────────────────────────────────────────────────────────────────────
 
 const state = {
@@ -1526,12 +1544,87 @@ function showStreamsContent() {
 }
 
 function showSettingsPanel() {
-  const streamsContent = $("streams-content");
-  const settingsPanel = $("settings-panel");
-  if (streamsContent) streamsContent.classList.add("hidden");
-  if (settingsPanel) settingsPanel.classList.remove("hidden");
-  updateSettingsCheckboxes();
-  updateSettingsButtonStates();
+  // Neue Implementierung: Settings als Kategorien anzeigen
+  showStreamsContent();
+  renderSettingsMenu();
+}
+
+function renderSettingsMenu() {
+  const catList = $("cat-list");
+  const chList = $("ch-list");
+  
+  // Rendern Sie Settings-Menüpunkte wie Kategorien
+  catList.innerHTML = SETTINGS_MENU.map(item => {
+    if (item.type === "separator") {
+      return '<div class="cat-item" style="height:1px;background:var(--bg2);margin:4px 0;cursor:default;pointer-events:none"></div>';
+    }
+    
+    // Bestimmen Sie, ob der Menüpunkt aktiv ist
+    let isActive = false;
+    if (item.type === "checkbox") {
+      if (item.stateKey === "sidebar") isActive = state.ui.sidebar;
+      else if (item.stateKey === "info") isActive = state.ui.info;
+      else if (item.stateKey === "controls") isActive = state.ui.controls;
+      else if (item.stateKey === "osd") isActive = state.ui.osd;
+      else if (item.stateKey === "resumeEnabled") isActive = state.resumeEnabled;
+      else if (item.stateKey === "windowDecoration") isActive = state.windowDecoration;
+      else if (item.stateKey === "showLogTabs") isActive = state.showLogTabs;
+    }
+    
+    return `<div class="cat-item${isActive ? " active" : ""}" data-setting-id="${item.id}" data-setting-type="${item.type}">
+      ${isActive ? "✓ " : "  "}${item.label}
+    </div>`;
+  }).join("");
+  
+  // ch-list als Info-Bereich für aktuelle Einstellungen
+  chList.innerHTML = '<div style="color:var(--text2);padding:12px;font-size:calc(11px*var(--font-scale))">Einstellung ändern: Klicken Sie auf einen Menüpunkt</div>';
+  
+  // Event-Handler für Settings-Menüpunkte
+  catList.querySelectorAll("[data-setting-id]").forEach(el => {
+    el.addEventListener("click", () => {
+      const settingId = el.dataset.settingId;
+      const settingType = el.dataset.settingType;
+      
+      const settingItem = SETTINGS_MENU.find(s => s.id === settingId);
+      if (!settingItem || settingItem.type === "separator") return;
+      
+      if (settingItem.type === "checkbox") {
+        // Toggle den entsprechenden State
+        if (settingItem.stateKey === "sidebar") {
+          state.ui.sidebar = !state.ui.sidebar;
+          toggleSidebar();
+        } else if (settingItem.stateKey === "info") {
+          state.ui.info = !state.ui.info;
+          toggleInfoPanel();
+        } else if (settingItem.stateKey === "controls") {
+          state.ui.controls = !state.ui.controls;
+          toggleControls();
+        } else if (settingItem.stateKey === "osd") {
+          state.ui.osd = !state.ui.osd;
+          toggleOSD();
+        } else if (settingItem.stateKey === "resumeEnabled") {
+          state.resumeEnabled = !state.resumeEnabled;
+        } else if (settingItem.stateKey === "windowDecoration") {
+          state.windowDecoration = !state.windowDecoration;
+        } else if (settingItem.stateKey === "showLogTabs") {
+          state.showLogTabs = !state.showLogTabs;
+          updateLogTabsVisibility();
+        }
+        saveSession();
+        renderSettingsMenu();
+      } else if (settingItem.type === "button" && settingItem.action) {
+        const fontScale = { font80: 0.8, font100: 1.0, font125: 1.25, font150: 1.5 }[settingItem.action];
+        if (fontScale) applyFontScale(fontScale);
+      }
+    });
+  });
+}
+
+function updateLogTabsVisibility() {
+  const logBtns = [$("btn-log-renderer"), $("btn-log-epg"), $("btn-log-epg-extended"), $("btn-log-mpv"), $("btn-log-debug")];
+  logBtns.forEach(btn => {
+    if (btn) btn.style.display = state.showLogTabs ? "inline-flex" : "none";
+  });
 }
 
 // Attach checkbox listeners
