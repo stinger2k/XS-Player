@@ -612,22 +612,22 @@ input[type=range] { width: 90px; height: 4px; cursor: pointer; accent-color: var
 #panel-stream-info.hidden { display: none !important; }
 .panel-body.hidden { display: none !important; }
 .vod-info-block.hidden { display: none !important; }
-.epg-placeholder { color: var(--text2); font-family: var(--mono); font-size: 12px; }
+.epg-placeholder { color: var(--text2); font-family: var(--mono); font-size: calc(12px * var(--font-scale)); }
 .epg-tab-refresh {
-  font-size: 12px; padding: 1px 6px; margin-left: -4px; margin-right: 4px;
+  font-size: calc(12px * var(--font-scale)); padding: 1px 6px; margin-left: -4px; margin-right: 4px;
   border: none; background: transparent; color: var(--text2); cursor: pointer;
   border-radius: 3px;
 }
 .epg-tab-refresh:hover { color: var(--acc); background: rgba(79,142,247,0.1); }
 .epg-row { display: flex; gap: 10px; padding: 6px 0; border-bottom: 0.5px solid var(--border); border-left: 2px solid transparent; padding-left: 6px; }
-.epg-time { font-family: var(--mono); font-size: 11px; color: var(--text2); min-width: 40px; padding-top: 2px; }
+.epg-time { font-family: var(--mono); font-size: calc(11px * var(--font-scale)); color: var(--text2); min-width: 40px; padding-top: 2px; }
 .epg-body { flex: 1; }
-.epg-title { font-size: 13px; font-weight: 500; color: var(--text0); }
-.epg-meta { font-size: 11px; color: var(--text2); margin: 4px 0 0; }
+.epg-title { font-size: calc(13px * var(--font-scale)); font-weight: 500; color: var(--text0); }
+.epg-meta { font-size: calc(11px * var(--font-scale)); color: var(--text2); margin: 4px 0 0; }
 .epg-meta a { color: var(--acc); text-decoration: underline; }
 .epg-desc  { 
   font-family: var(--mono); 
-  font-size: 11px; 
+  font-size: calc(11px * var(--font-scale)); 
   color: var(--text2); 
   margin-top: 2px;
   white-space: pre-wrap;        /* Zeilenumbruchunterstützung */
@@ -659,17 +659,17 @@ input[type=range] { width: 90px; height: 4px; cursor: pointer; accent-color: var
 .vod-info-block::-webkit-scrollbar-thumb {
   background: rgba(255,255,255,0.12); border-radius: 999px;
 }
-.vod-info-title { font-size: 13px; font-weight: 600; color: var(--text0); margin-bottom: 6px; }
-.vod-info-meta { font-size: 11px; color: var(--text2); margin-bottom: 10px; }
-.vod-info-plot { font-family: var(--mono); font-size: 11px; color: var(--text2); line-height: 1.5; margin-bottom: 10px; }
-.vod-info-field { font-size: 11px; color: var(--text2); margin-top: 6px; }
-.ik { display: block; font-family: var(--mono); font-size: 10px; color: var(--text2); margin-bottom: 3px; }
-.iv { font-size: 12px; font-weight: 500; color: var(--text0); font-family: var(--mono); }
+.vod-info-title { font-size: calc(13px * var(--font-scale)); font-weight: 600; color: var(--text0); margin-bottom: 6px; }
+.vod-info-meta { font-size: calc(11px * var(--font-scale)); color: var(--text2); margin-bottom: 10px; }
+.vod-info-plot { font-family: var(--mono); font-size: calc(11px * var(--font-scale)); color: var(--text2); line-height: 1.5; margin-bottom: 10px; }
+.vod-info-field { font-size: calc(11px * var(--font-scale)); color: var(--text2); margin-top: 6px; }
+.ik { display: block; font-family: var(--mono); font-size: calc(10px * var(--font-scale)); color: var(--text2); margin-bottom: 3px; }
+.iv { font-size: calc(12px * var(--font-scale)); font-weight: 500; color: var(--text0); font-family: var(--mono); }
 .iv.ok { color: var(--green); }
-.log-panel { font-family: var(--mono); font-size: 11px; color: #fff; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
+.log-panel { font-family: var(--mono); font-size: calc(11px * var(--font-scale)); color: #fff; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
 
 /* ── Badges & Status ─────────────────────────────────────────────────────── */
-.badge { font-family: var(--mono); font-size: 10px; padding: 2px 7px; border-radius: 3px; background: rgba(79,142,247,0.12); color: #7baef7; border: 0.5px solid rgba(79,142,247,0.25); }
+.badge { font-family: var(--mono); font-size: calc(10px * var(--font-scale)); padding: 2px 7px; border-radius: 3px; background: rgba(79,142,247,0.12); color: #7baef7; border: 0.5px solid rgba(79,142,247,0.25); }
 .badge.gpu { background: rgba(62,207,142,0.1); color: #3ecf8e; border-color: rgba(62,207,142,0.25); }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text2); flex-shrink: 0; }
 .status-dot.live { background: var(--green); animation: pulse 2s infinite; }

@@ -290,10 +290,10 @@ const SETTINGS_MENU = [
   { id: "window-dec",  label: "Fenster-Dekoration",        type: "checkbox", stateKey: "windowDecoration" },
   { id: "log-tabs",    label: "Debug-Tabs anzeigen",       type: "checkbox", stateKey: "showLogTabs" },
   { id: "sep2",        label: "",                           type: "separator" },
-  { id: "font80",      label: "Schriftgröße 80%",           type: "button", action: "font80" },
-  { id: "font100",     label: "Schriftgröße 100%",          type: "button", action: "font100" },
-  { id: "font125",     label: "Schriftgröße 125%",          type: "button", action: "font125" },
-  { id: "font150",     label: "Schriftgröße 150%",          type: "button", action: "font150" },
+  { id: "font80",      label: "Schriftgröße 80%",           type: "font-checkbox", scale: 0.8 },
+  { id: "font100",     label: "Schriftgröße 100%",          type: "font-checkbox", scale: 1.0 },
+  { id: "font125",     label: "Schriftgröße 125%",          type: "font-checkbox", scale: 1.25 },
+  { id: "font150",     label: "Schriftgröße 150%",          type: "font-checkbox", scale: 1.5 },
 ];
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -880,6 +880,17 @@ if (mpvClickCatcher) {
 document.addEventListener("fullscreenchange", () => {
   console.log("[UI] fullscreenchange");
   setTimeout(sendBounds, 1);
+});
+
+// Alt+F5: Sidebar Toggle wenn inaktiv (Zugang für Nutzer mit versteckter Sidebar)
+document.addEventListener("keydown", (e) => {
+  if (e.altKey && e.key === "F5") {
+    e.preventDefault();
+    if (!state.ui.sidebar) {
+      console.log("[UI] Alt+F5: toggle sidebar from hidden state");
+      setUI("sidebar", true);
+    }
+  }
 });
 
 // ── Bounds Sender ─────────────────────────────────────────────────────────────
@@ -1572,15 +1583,20 @@ function renderSettingsMenu() {
       else if (item.stateKey === "resumeEnabled") isActive = state.resumeEnabled;
       else if (item.stateKey === "windowDecoration") isActive = state.windowDecoration;
       else if (item.stateKey === "showLogTabs") isActive = state.showLogTabs;
+    } else if (item.type === "font-checkbox") {
+      isActive = Math.abs(state.fontScale - item.scale) < 0.01;
     }
     
-    if (item.type === "checkbox") {
+    if (item.type === "checkbox" || item.type === "font-checkbox") {
+      let label = item.label;
+      // Fügen Sie Sidebar-Toggle-Hinweis hinzu, wenn inaktiv
+      if (item.id === "sidebar" && !isActive) {
+        label += " [Alt+F5]";
+      }
       return `<label class="settings-checkbox" data-setting-id="${item.id}">
         <input type="checkbox" ${isActive ? "checked" : ""} />
-        <span>${item.label}</span>
+        <span>${label}</span>
       </label>`;
-    } else if (item.type === "button") {
-      return `<button class="settings-btn" data-setting-id="${item.id}" data-action="${item.action}">${item.label}</button>`;
     }
   }).join("");
   
@@ -1593,43 +1609,44 @@ function renderSettingsMenu() {
   
   // Event-Handler für Checkboxes
   settingsPanel.querySelectorAll(".settings-checkbox").forEach(el => {
-    el.addEventListener("click", () => {
+    el.addEventListener("click", (e) => {
+      // Verhindere Default-Checkbox-Toggle
+      e.preventDefault();
+      
       const settingId = el.dataset.settingId;
       const settingItem = SETTINGS_MENU.find(s => s.id === settingId);
       if (!settingItem) return;
       
-      if (settingItem.stateKey === "sidebar") {
-        state.ui.sidebar = !state.ui.sidebar;
-        toggleSidebar();
-      } else if (settingItem.stateKey === "info") {
-        state.ui.info = !state.ui.info;
-        toggleInfoPanel();
-      } else if (settingItem.stateKey === "controls") {
-        state.ui.controls = !state.ui.controls;
-        toggleControls();
-      } else if (settingItem.stateKey === "osd") {
-        state.ui.osd = !state.ui.osd;
-        toggleOSD();
-      } else if (settingItem.stateKey === "resumeEnabled") {
-        state.resumeEnabled = !state.resumeEnabled;
-      } else if (settingItem.stateKey === "windowDecoration") {
-        state.windowDecoration = !state.windowDecoration;
-      } else if (settingItem.stateKey === "showLogTabs") {
-        state.showLogTabs = !state.showLogTabs;
-        updateLogTabsVisibility();
+      if (settingItem.type === "checkbox") {
+        // Toggle den entsprechenden State
+        if (settingItem.stateKey === "sidebar") {
+          state.ui.sidebar = !state.ui.sidebar;
+          toggleSidebar();
+        } else if (settingItem.stateKey === "info") {
+          state.ui.info = !state.ui.info;
+          toggleInfoPanel();
+        } else if (settingItem.stateKey === "controls") {
+          state.ui.controls = !state.ui.controls;
+          toggleControls();
+        } else if (settingItem.stateKey === "osd") {
+          state.ui.osd = !state.ui.osd;
+          toggleOSD();
+        } else if (settingItem.stateKey === "resumeEnabled") {
+          state.resumeEnabled = !state.resumeEnabled;
+        } else if (settingItem.stateKey === "windowDecoration") {
+          state.windowDecoration = !state.windowDecoration;
+        } else if (settingItem.stateKey === "showLogTabs") {
+          state.showLogTabs = !state.showLogTabs;
+          updateLogTabsVisibility();
+        }
+        saveSession();
+        renderSettingsMenu();
+        sendBounds();
+      } else if (settingItem.type === "font-checkbox") {
+        // Schriftgröße ändern
+        applyFontScale(settingItem.scale);
+        renderSettingsMenu();
       }
-      saveSession();
-      renderSettingsMenu();
-    });
-  });
-  
-  // Event-Handler für Buttons
-  settingsPanel.querySelectorAll(".settings-btn").forEach(el => {
-    el.addEventListener("click", () => {
-      const action = el.dataset.action;
-      const fontScale = { font80: 0.8, font100: 1.0, font125: 1.25, font150: 1.5 }[action];
-      if (fontScale) applyFontScale(fontScale);
-      renderSettingsMenu();
     });
   });
 }
