@@ -818,7 +818,15 @@ function sendBounds() {
   const osdH     = state.ui.osd      ? 40  : 0;
   const ctrlH    = state.ui.controls ? 52  : 0;
   const tabH     = state.ui.controls ? 34  : 0;
-  const infoH    = state.ui.info     ? 238 : 0;
+  
+  // Lese tatsächliche Info-Panel-Höhe aus CSS-Variable (nicht hardcodiert!)
+  let infoH = 0;
+  if (state.ui.info) {
+    const cssVar = getComputedStyle(document.documentElement).getPropertyValue("--info-h").trim();
+    const match = cssVar.match(/^([0-9.]+)(px)?$/);
+    infoH = match ? parseFloat(match[1]) : 238;
+  }
+  
   const bottomH  = ctrlH + tabH + infoH;
   const x = sidebarW;
   // Im Vollbild kein extra Pad nötig (keine Titelleiste), sonst 5%
