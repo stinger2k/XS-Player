@@ -184,6 +184,9 @@ const state = {
   showLogTabs: true,
   windowDecoration: true,
   windowBounds: null,
+  // Scaling
+  fontScale: 1.0,
+  imageScale: 1.0,
   // Session restore
   resumeEnabled: true,
   lastSession: null,
@@ -324,6 +327,8 @@ function saveSession() {
     showLogTabs: state.showLogTabs,
     windowDecoration: state.windowDecoration,
     windowBounds: state.windowBounds || null,
+    fontScale: state.fontScale || 1.0,
+    imageScale: state.imageScale || 1.0,
   };
   try { localStorage.setItem(key, JSON.stringify(data)); } catch {}
 }
@@ -341,6 +346,8 @@ function loadSession() {
       state.showLogTabs = data.showLogTabs !== false;
       state.windowDecoration = data.windowDecoration !== false;
       state.windowBounds = data.windowBounds || null;
+      state.fontScale = data.fontScale || 1.0;
+      state.imageScale = data.imageScale || 1.0;
       return data;
     }
   } catch {}
@@ -891,6 +898,11 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     $("vol-slider").value = String(storedVolume);
     $("vol-val").textContent = storedVolume;
     api.setVolume(storedVolume).catch(() => {});
+    
+    // Apply scaling preferences
+    document.documentElement.style.setProperty("--font-scale", state.fontScale);
+    document.documentElement.style.setProperty("--image-scale", state.imageScale);
+    
     updateLogTabVisibility();
     updateWindowDecorationDragState();
     if (session) {
@@ -1188,7 +1200,52 @@ function updateSettingsCheckboxes() {
   if ($("chk-resume")) $("chk-resume").checked = state.resumeEnabled;
   if ($("chk-log-tabs")) $("chk-log-tabs").checked = state.showLogTabs;
   if ($("chk-window-decoration")) $("chk-window-decoration").checked = state.windowDecoration;
+  updateSettingsButtonStates();
 }
+
+function updateSettingsButtonStates() {
+  // Update font scale buttons
+  document.querySelectorAll("button[data-font-scale]").forEach(btn => {
+    const scale = parseFloat(btn.dataset.fontScale);
+    btn.classList.toggle("active", Math.abs(state.fontScale - scale) < 0.01);
+  });
+  
+  // Update image scale buttons
+  document.querySelectorAll("button[data-image-scale]").forEach(btn => {
+    const scale = parseFloat(btn.dataset.imageScale);
+    btn.classList.toggle("active", Math.abs(state.imageScale - scale) < 0.01);
+  });
+}
+
+function applyFontScale(scale) {
+  state.fontScale = scale;
+  document.documentElement.style.setProperty("--font-scale", scale);
+  saveSession();
+  updateSettingsButtonStates();
+}
+
+function applyImageScale(scale) {
+  state.imageScale = scale;
+  document.documentElement.style.setProperty("--image-scale", scale);
+  saveSession();
+  updateSettingsButtonStates();
+}
+
+// Font scale button handlers
+document.querySelectorAll("button[data-font-scale]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const scale = parseFloat(btn.dataset.fontScale);
+    applyFontScale(scale);
+  });
+});
+
+// Image scale button handlers
+document.querySelectorAll("button[data-image-scale]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const scale = parseFloat(btn.dataset.imageScale);
+    applyImageScale(scale);
+  });
+});
 
 function showStreamsContent() {
   const streamsContent = $("streams-content");
@@ -1203,6 +1260,7 @@ function showSettingsPanel() {
   if (streamsContent) streamsContent.classList.add("hidden");
   if (settingsPanel) settingsPanel.classList.remove("hidden");
   updateSettingsCheckboxes();
+  updateSettingsButtonStates();
 }
 
 // Attach checkbox listeners
