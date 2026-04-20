@@ -1568,6 +1568,8 @@ function showStreamsContent() {
 function showSettingsPanel() {
   // Settings werden in settings-panel (ohne cat-list) angezeigt
   const settingsPanel = $("settings-panel");
+  const streamsContent = $("streams-content");
+  if (streamsContent) streamsContent.classList.add("hidden");
   if (settingsPanel) {
     settingsPanel.classList.remove("hidden");
     // Explizit leeren bevor renderSettingsMenu aufgerufen wird
@@ -1633,8 +1635,8 @@ function renderSettingsMenu() {
       if (settingItem.type === "checkbox") {
         // Toggle den entsprechenden State
         if (settingItem.stateKey === "sidebar") {
+          // Nur Einstellung speichern, nicht sofort Layout ändern (kommt beim nächsten Toggle)
           state.ui.sidebar = !state.ui.sidebar;
-          setUI("sidebar", state.ui.sidebar);
         } else if (settingItem.stateKey === "info") {
           state.ui.info = !state.ui.info;
           setUI("info", state.ui.info);
@@ -1648,6 +1650,7 @@ function renderSettingsMenu() {
           state.resumeEnabled = !state.resumeEnabled;
         } else if (settingItem.stateKey === "windowDecoration") {
           state.windowDecoration = !state.windowDecoration;
+          updateWindowDecorationDragState();
         } else if (settingItem.stateKey === "showLogTabs") {
           state.showLogTabs = !state.showLogTabs;
           updateLogTabsVisibility();
