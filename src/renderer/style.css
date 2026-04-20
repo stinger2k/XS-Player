@@ -274,6 +274,20 @@ body.window-decoration-off .resize-handles {
   transform: translateX(calc(-1 * var(--sidebar-w)));
   pointer-events: none;
 }
+.sidebar-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 6px;
+  cursor: ew-resize;
+  background: transparent;
+  transition: background-color 0.15s ease;
+  z-index: 2;
+}
+.sidebar-resize-handle:hover {
+  background-color: rgba(100, 200, 255, 0.3);
+}
 .sidebar-header {
   display: flex; align-items: center; gap: 8px;
   padding: 10px 12px; border-bottom: 0.5px solid var(--border); flex-shrink: 0;
@@ -305,7 +319,7 @@ body.window-decoration-off .resize-handles {
 .channel-scroll::-webkit-scrollbar-thumb { background: var(--bg4); }
 
 .cat-item {
-  display: flex; align-items: center; gap: 8px; padding: 5px 14px; font-size: 12px; font-family: var(--mono);
+  display: flex; align-items: center; gap: 8px; padding: 5px 14px; font-size: calc(12px * var(--font-scale)); font-family: var(--mono);
   color: var(--text1); cursor: pointer; border-left: 2px solid transparent;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: all 0.1s;
 }
@@ -339,17 +353,17 @@ body.window-decoration-off .resize-handles {
 .ch-item.active.has-num .ch-num {
   color: transparent;
 }
-.ch-num  { font-family: var(--mono); font-size: 10px; color: var(--text2); min-width: 18px; text-align: right; }
+.ch-num  { font-family: var(--mono); font-size: calc(10px * var(--font-scale)); color: var(--text2); min-width: 18px; text-align: right; }
 .ch-icon {
   width: calc(26px * var(--image-scale)); height: calc(26px * var(--image-scale)); 
   border-radius: 4px; display: flex;
   align-items: center; justify-content: center; 
-  font-size: calc(9px * var(--image-scale)); font-weight: 700;
+  font-size: calc(9px * var(--image-scale) * var(--font-scale)); font-weight: 700;
   flex-shrink: 0; font-family: var(--mono);
 }
 .ch-info { flex: 1; min-width: 0; }
-.ch-name { font-size: 12px; font-weight: 500; color: var(--text0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ch-now  { font-family: var(--mono); font-size: 10px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-name { font-size: calc(12px * var(--font-scale)); font-weight: 500; color: var(--text0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-now  { font-family: var(--mono); font-size: calc(10px * var(--font-scale)); color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ── VOD/Series: 4x larger icons with cover art ── */
 .vod-item { padding: 8px 10px; align-items: flex-start; }
@@ -454,9 +468,9 @@ body.window-decoration-off .resize-handles {
 .panel-tabs { display: flex; align-items: center; height: 100%; padding-right: 8px; }
 .panel-tabs .osd-checkbox { margin-left: auto; padding: 4px 8px; }
 .panel-tabs .osd-btn { margin-left: 6px; }
-.panel-toggle-icon { margin-left: 6px; padding: 0 12px; font-size: 11px; color: var(--text2); font-family: var(--mono); display: flex; align-items: center; }
+.panel-toggle-icon { margin-left: 6px; padding: 0 12px; font-size: calc(11px * var(--font-scale)); color: var(--text2); font-family: var(--mono); display: flex; align-items: center; }
 .ptab {
-  padding: 0 14px; height: 100%; font-family: var(--mono); font-size: 11px;
+  padding: 0 14px; height: 100%; font-family: var(--mono); font-size: calc(11px * var(--font-scale));
   color: var(--text2); background: transparent; border: none;
   border-bottom: 2px solid transparent; cursor: pointer; transition: all 0.12s;
 }
@@ -526,7 +540,7 @@ body.window-decoration-off .resize-handles {
 .log-btn {
   border: none; background: transparent; color: var(--text0);
   padding: 0 6px; cursor: pointer; min-width: 24px; height: 28px;
-  border-radius: 0; font-size: 14px;
+  border-radius: 0; font-size: calc(14px * var(--font-scale));
 }
 .log-btn:hover {
   color: var(--acc);
@@ -538,7 +552,7 @@ body.window-decoration-off .resize-handles {
 }
 .log-content {
   padding: 6px; margin: 0; overflow-y: auto;
-  height: calc(100% - 38px); font-family: var(--mono); font-size: 12px;
+  height: calc(100% - 38px); font-family: var(--mono); font-size: calc(12px * var(--font-scale));
   color: #fff; background: var(--bg2); line-height: 1.25;
 }
 .log-content > div {

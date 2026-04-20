@@ -725,6 +725,59 @@ function initInfoPanelResize() {
   });
 }
 
+function initSidebarResize() {
+  const handle = $("sidebar-resize-handle");
+  const sidebar = $("sidebar");
+  if (!handle || !sidebar) return;
+
+  let resizeState = null;
+  let boundsUpdateTimer = null;
+
+  const onMouseMove = (e) => {
+    if (!resizeState) return;
+    const { startX, startWidth } = resizeState;
+    const dx = e.screenX - startX;
+    // Nach rechts ziehen = Sidebar vergrößern
+    const newWidth = Math.max(150, Math.min(600, startWidth + dx));  // Min 150px, Max 600px
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty("--sidebar-w", newWidth + "px");
+    localStorage.setItem("xs_sidebar_width", String(newWidth));
+    
+    // Debounce Bounds-Update
+    if (boundsUpdateTimer) clearTimeout(boundsUpdateTimer);
+    boundsUpdateTimer = setTimeout(() => {
+      sendBounds();
+      boundsUpdateTimer = null;
+    }, 50);
+  };
+
+  const onMouseUp = () => {
+    if (boundsUpdateTimer) {
+      clearTimeout(boundsUpdateTimer);
+      boundsUpdateTimer = null;
+    }
+    // Finale Bounds-Update nach Drag beendet
+    sendBounds();
+    resizeState = null;
+    window.removeEventListener("mousemove", onMouseMove);
+    window.removeEventListener("mouseup", onMouseUp);
+    handle.style.background = "transparent";
+  };
+
+  handle.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const rect = sidebar.getBoundingClientRect();
+    resizeState = {
+      startX: e.screenX,
+      startWidth: rect.width
+    };
+    handle.style.background = "rgba(100, 200, 255, 0.5)";
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  });
+}
+
 function setSidebarOpen(open) {
   // Controls, Tab-Leiste und Info-Panel mit Sidebar mitverschieben
   ["controls-bar", "panel-tab-bar", "info-panel"].forEach(id =>
@@ -814,7 +867,14 @@ document.addEventListener("fullscreenchange", () => {
 // ── Bounds Sender ─────────────────────────────────────────────────────────────
 
 function sendBounds() {
-  const sidebarW = state.ui.sidebar  ? 312 : 0;
+  // Lese tatsächliche Sidebar-Breite aus CSS-Variable
+  let sidebarW = 0;
+  if (state.ui.sidebar) {
+    const cssVar = getComputedStyle(document.documentElement).getPropertyValue("--sidebar-w").trim();
+    const match = cssVar.match(/^([0-9.]+)(px)?$/);
+    sidebarW = match ? parseFloat(match[1]) : 312;
+  }
+  
   const osdH     = state.ui.osd      ? 40  : 0;
   const ctrlH    = state.ui.controls ? 52  : 0;
   const tabH     = state.ui.controls ? 34  : 0;
@@ -883,7 +943,16 @@ console.log("[BOOT] renderer startup");
     }
   } catch {}
   
+  try {
+    const savedWidth = localStorage.getItem("xs_sidebar_width");
+    if (savedWidth && Number.isFinite(+savedWidth)) {
+      const w = Math.max(150, Math.min(600, +savedWidth));
+      document.documentElement.style.setProperty("--sidebar-w", w + "px");
+    }
+  } catch {}
+  
   initInfoPanelResize();
+  initSidebarResize();
 
   api.onPlaying(({ title }) => {
     console.log("[UI] onPlaying:", title);
@@ -977,8 +1046,8 @@ console.log("[BOOT] renderer startup");
 
   // Tab-Leiste: Klick öffnet/schließt Info-Panel
   $("panel-tab-bar").addEventListener("click", (e) => {
-    if (e.target.closest("#btn-switch-profile") || e.target.closest(".osd-checkbox")) {
-      return;
+    if (e.target.closest("#btn-switch-profile") || e.target.closest(".osd-checkbox") || e.target.closest("#btn-epg-refresh")) {
+      return;  // Ignoriere diese Buttons
     }
     const ptab = e.target.closest(".ptab");
     if (ptab) {
@@ -2010,7 +2079,8 @@ function parseXMLTV(xmlString) {
       imdb_rating: imdbRating,
       imdb_url: imdbUrl,
       genre,
-      year
+      year,
+      _source: "XMLTV"  // Debug-Marke
     };
     
     // Validiere mit validateEPGEntry
@@ -2019,6 +2089,7 @@ function parseXMLTV(xmlString) {
     }
     
     validCount++;
+    epgLog(`[EPG-SOURCE-XMLTV] "${title}" @ ${ch}`);
     if (!result.has(ch)) result.set(ch, []);
     result.get(ch).push(entry);
   });
@@ -2072,7 +2143,8 @@ function parseAPIEpg(listings) {
       imdb_rating: imdbRating,
       imdb_url: imdbUrl,
       genre,
-      year
+      year,
+      _source: "API"  // Debug-Marke
     };
     
     // Validiere mit validateEPGEntry
@@ -2081,6 +2153,7 @@ function parseAPIEpg(listings) {
     }
     
     validCount++;
+    epgLog(`[EPG-SOURCE-API] "${title}" @ ${ch}`);
     if (!result.has(ch)) result.set(ch, []);
     result.get(ch).push(entry);
   });
