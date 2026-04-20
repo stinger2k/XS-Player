@@ -45,6 +45,18 @@ function callApiWorker(cmd, args) {
   });
 }
 
+// ── Base64 Detection & Decoding ───────────────────────────────────────────
+
+// Strikte Base64-Erkennung
+function isBase64String(s) {
+  if (!s || typeof s !== "string") return false;
+  const trimmed = s.trim();
+  // Mindestens 12 Zeichen, Längsprüfung mod 4, kein Whitespace
+  if (trimmed.length < 12 || (trimmed.length % 4) !== 0 || /\s/.test(s)) return false;
+  // Nur Base64-Zeichen + max 2 = am Ende
+  return /^[A-Za-z0-9+\/]*={0,2}$/.test(trimmed);
+}
+
 // ── Xtream API ─────────────────────────────────────────────────────────────────
 
 class XtreamClient {
@@ -153,17 +165,32 @@ class XtreamClient {
   seriesUrl(id, ext="mkv") { return `${this.base}/series/${this.user}/${this.pass}/${id}.${ext}`; }
   static decodeEPG(s) {
     if (!s || typeof s !== "string") return "";
-    // Verbesserte Base64-Erkennung: mindestens 8 Zeichen, korrektes Padding
-    const isLikelyBase64 = s.length >= 8 && /^[A-Za-z0-9+\/]+={0,2}$/.test(s);
-    if (!isLikelyBase64) return s; // Nicht Base64 → Original zurückgeben
+    
+    // Strikte Base64-Erkennung: 
+    // 1. Mindestens 12 Zeichen (echte Daten)
+    // 2. Korrektes Padding (0-2 '=' am Ende)
+    // 3. Kein Whitespace
+    // 4. Nur Base64-Zeichen
+    // 5. Wenn Padding: dann richtige Länge mod 4
+    const trimmed = s.trim();
+    if (trimmed.length < 12 || /\s/.test(trimmed)) return s;
+    
+    // Pattern: nur alphanumerisch + + / und max 2 = am Ende
+    if (!/^[A-Za-z0-9+\/]*={0,2}$/.test(trimmed)) return s;
+    
+    // Längen-Check: Base64 encoded Länge muss mod 4 = 0 sein
+    if ((trimmed.length % 4) !== 0) return s;
     
     let raw;
     try {
-      raw = atob(s);
+      raw = atob(trimmed);
     } catch (e) {
-      console.warn("[EPG] Base64 decode failed:", s.slice(0, 20), e.message);
+      console.warn("[EPG] Base64 decode failed:", trimmed.slice(0, 20), e.message);
       return s; // Dekodierung fehlgeschlagen → Original
     }
+    
+    // Dekodiertes Resultat sollte mindestens 2 Bytes sein
+    if (raw.length < 2) return s;
     
     try {
       const bytes = new Uint8Array(raw.length);
@@ -172,10 +199,27 @@ class XtreamClient {
       }
       return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch (e) {
-      console.warn("[EPG] UTF-8 decode failed:", s.slice(0, 20), e.message);
+      console.warn("[EPG] UTF-8 decode failed (strict):", trimmed.slice(0, 20), e.message);
       // Fallback: versuche mit lossy: true
       try {
-        return new TextDecoder("utf-8", { fatal: false }).decode(new Uint8Array(raw.split('').map(c => c.charCodeAt(0))));
+        const decoded = new TextDecoder("utf-8", { fatal: false }).decode(new Uint8Array(raw.split('').map(c => c.charCodeAt(0))));
+        // Prüfe ob zu viele Replacement-Zeichen (U+FFFD) im Resultat sind
+        const replacementCount = (decoded.match(/\ufffd/g) || []).length;
+        const contentLength = decoded.replace(/\ufffd/g, "").length;
+        
+        // Wenn > 30% Replacement-Zeichen: nicht gut genug, Original zurückgeben
+        if (contentLength > 0 && replacementCount / (replacementCount + contentLength) > 0.3) {
+          console.warn("[EPG] Too many replacement chars (" + replacementCount + "/" + (replacementCount + contentLength) + "), returning original");
+          return s;
+        }
+        
+        // Wenn Resultat sehr kurz und hat Replacement-Zeichen: verdächtig
+        if (contentLength < 3 && replacementCount > 0) {
+          console.warn("[EPG] Too short decoded content with replacements, returning original");
+          return s;
+        }
+        
+        return decoded;
       } catch {
         return s; // Gib Original zurück wenn alles fehlschlägt
       }
@@ -1556,9 +1600,9 @@ async function getChannelSubtitle(ch) {
     const now = Date.now() / 1000;
     const active = entries.find(e => now >= e.start_timestamp && now < e.stop_timestamp);
     if (active) {
-      // Dekodiere nur wenn Base64-ähnlich (mindestens 8 Zeichen)
+      // Dekodiere nur wenn Base64-ähnlich (strikte Prüfung)
       let title = active.title || "";
-      if (title && title.length >= 8 && /^[A-Za-z0-9+/]{8,}={0,2}$/.test(title)) {
+      if (title && isBase64String(title)) {
         title = XtreamClient.decodeEPG(title);
       }
       // Rückgabe nur wenn nicht leer, sonst Fallback
@@ -1571,8 +1615,8 @@ async function getChannelSubtitle(ch) {
     const current = getEPGEntryAtNow(ch._epgData);
     if (current && current.title) {
       let title = current.title || "";
-      // Dekodiere nur wenn Base64-ähnlich (mindestens 8 Zeichen)
-      if (title && title.length >= 8 && /^[A-Za-z0-9+/]{8,}={0,2}$/.test(title)) {
+      // Dekodiere nur wenn Base64-ähnlich (strikte Prüfung)
+      if (title && isBase64String(title)) {
         title = XtreamClient.decodeEPG(title);
       }
       return title;
@@ -1808,13 +1852,13 @@ function parseAPIEpg(listings) {
       epgLog("[EPG-STORE] API ungültig: ch=" + ch + ", start=" + start_timestamp + ", stop=" + stop_timestamp);
       return;
     }
-    // Dekodiere nur wenn Base64-ähnlich (mindestens 8 Zeichen)
+    // Dekodiere nur wenn Base64-ähnlich (strikte Prüfung)
     let title = e.title || "";
-    if (title && title.length >= 8 && /^[A-Za-z0-9+/]{8,}={0,2}$/.test(title)) {
+    if (title && isBase64String(title)) {
       title = XtreamClient.decodeEPG(title);
     }
     let desc = e.description || "";
-    if (desc && desc.length >= 8 && /^[A-Za-z0-9+/]{8,}={0,2}$/.test(desc)) {
+    if (desc && isBase64String(desc)) {
       desc = XtreamClient.decodeEPG(desc);
     }
     const imdbId = e.imdb_id || e.imdbid || e.imdb || e.imdbID || e.imdbId || "";
@@ -2227,14 +2271,14 @@ function renderEPGEntries(container) {
   let activeFound = false;
   container.innerHTML = _epgEntries.map((e, idx) => {
     // Dekodiere nur Base64-ähnliche Strings (API-EPG), XMLTV ist bereits Klartext
-    // Mindestens 8 Zeichen für echte Base64-Daten
+    // Strikte Base64-Prüfung
     let title = e.title || "";
-    if (title && title.length >= 8 && /^[A-Za-z0-9+/]{8,}={0,2}$/.test(title)) {
+    if (title && isBase64String(title)) {
       title = XtreamClient.decodeEPG(title);
     }
 
     let desc = e.description || "";
-    if (desc && desc.length >= 8 && /^[A-Za-z0-9+/]{8,}={0,2}$/.test(desc)) {
+    if (desc && isBase64String(desc)) {
       desc = XtreamClient.decodeEPG(desc);
     }
     const startTs = +e.start_timestamp;
@@ -2298,9 +2342,9 @@ function startEPGTimer() {
             if (active && active.title) {
               const label = el.querySelector(".ch-now");
               if (label) {
-                // Dekodiere nur wenn Base64-ähnlich
+                // Dekodiere nur wenn Base64-ähnlich (strikte Prüfung)
                 let title = active.title || "";
-                if (title && /^[A-Za-z0-9+\/]{8,}={0,2}$/.test(title)) {
+                if (title && isBase64String(title)) {
                   title = XtreamClient.decodeEPG(title);
                 }
                 label.textContent = title;
