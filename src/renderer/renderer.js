@@ -675,6 +675,7 @@ function initInfoPanelResize() {
   if (!handle || !panel) return;
 
   let resizeState = null;
+  let boundsUpdateTimer = null;
 
   const onMouseMove = (e) => {
     if (!resizeState) return;
@@ -685,9 +686,22 @@ function initInfoPanelResize() {
     const rootStyle = document.documentElement.style;
     rootStyle.setProperty("--info-h", newHeight + "px");
     localStorage.setItem("xs_info_panel_height", String(newHeight));
+    
+    // Debounce Bounds-Update (max 100ms)
+    if (boundsUpdateTimer) clearTimeout(boundsUpdateTimer);
+    boundsUpdateTimer = setTimeout(() => {
+      sendBounds();
+      boundsUpdateTimer = null;
+    }, 50);
   };
 
   const onMouseUp = () => {
+    if (boundsUpdateTimer) {
+      clearTimeout(boundsUpdateTimer);
+      boundsUpdateTimer = null;
+    }
+    // Finale Bounds-Update nach Drag beendet
+    sendBounds();
     resizeState = null;
     window.removeEventListener("mousemove", onMouseMove);
     window.removeEventListener("mouseup", onMouseUp);
