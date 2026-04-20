@@ -492,6 +492,10 @@ function loadSession() {
       state.windowBounds = data.windowBounds || null;
       state.fontScale = data.fontScale || 1.0;
       state.imageScale = data.imageScale || 1.0;
+      // Settings-Tab nicht beim App-Start aktivieren (reset zu "live")
+      if (data.mode === "settings") {
+        data.mode = "live";
+      }
       return data;
     }
   } catch {}
@@ -554,7 +558,7 @@ function switchPanel(panel) {
   }
 
   // Logs: zum letzten Eintrag, StreamInfo: letzte Scrollposition wiederherstellen
-  if (panel === "renderer-log" || panel === "epg-log" || panel === "log") {
+  if (panel === "renderer-log" || panel === "epg-log" || panel === "log" || panel === "debug-log") {
     _refreshCurrentLogPanel();
     active.scrollTop = active.scrollHeight;
   } else if (panel === "epg-extended-log") {
@@ -1559,7 +1563,11 @@ function showSettingsPanel() {
   const streamsContent = $("streams-content");
   const settingsPanel = $("settings-panel");
   if (streamsContent) streamsContent.classList.add("hidden");
-  if (settingsPanel) settingsPanel.classList.remove("hidden");
+  if (settingsPanel) {
+    settingsPanel.classList.remove("hidden");
+    // Explizit leeren bevor renderSettingsMenu aufgerufen wird
+    settingsPanel.innerHTML = "";
+  }
   renderSettingsMenu();
 }
 
