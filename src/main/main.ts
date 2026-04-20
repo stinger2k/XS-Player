@@ -113,6 +113,7 @@ class MpvManager {
   private electronHwndCache: string | null = null;
   private initAbort: AbortController | null = null;
   private windowDecorated = true;
+  private lastAppliedBounds: { x: number; y: number; width: number; height: number } | null = null;
 
   setWindow(win: BrowserWindow) { this.win = win; console.log("[MPV] setWindow"); }
 
@@ -352,6 +353,20 @@ class MpvManager {
     const y = Math.max(0, this.vp.y);
     const w = Math.max(10, this.vp.width);
     const h = Math.max(10, this.vp.height);
+
+    // Change Detection: Vergleiche mit letzten angewendeten Bounds
+    const currentBounds = { x, y, width: w, height: h };
+    if (this.lastAppliedBounds &&
+        this.lastAppliedBounds.x === x &&
+        this.lastAppliedBounds.y === y &&
+        this.lastAppliedBounds.width === w &&
+        this.lastAppliedBounds.height === h) {
+      // Keine Änderung - Skip
+      return;
+    }
+
+    // Speichere neue Bounds
+    this.lastAppliedBounds = currentBounds;
 
     this.sendIpc({ command: ["set_property", "geometry", w + "x" + h] });
 
