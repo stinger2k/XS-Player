@@ -45,6 +45,57 @@ function callApiWorker(cmd, args) {
   });
 }
 
+// ── EPG Validation & Utilities ────────────────────────────────────────────
+
+/**
+ * Validiert einen EPG-Eintrag streng
+ * @param {object} entry - EPG-Eintrag mit channel, start, stop, title, etc.
+ * @returns {boolean} true wenn gültig
+ */
+function validateEPGEntry(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  
+  const channel = (entry.channel || "").toString().trim();
+  const title = (entry.title || "").toString().trim();
+  const start = +(entry.start || entry.start_timestamp || 0);
+  const stop = +(entry.stop || entry.stop_timestamp || 0);
+  
+  // Validierungen
+  if (!channel) return false;  // Channel erforderlich
+  if (!title) return false;  // Title erforderlich
+  if (!Number.isFinite(start) || start <= 0) return false;  // Valid start
+  if (!Number.isFinite(stop) || stop <= 0) return false;  // Valid stop
+  if (stop <= start) return false;  // Zeitlogik: stop > start
+  
+  return true;
+}
+
+/**
+ * Normalisiert Channel-IDs für Vergleiche
+ * @param {string} id - Channel-ID
+ * @returns {string} normalisierte ID
+ */
+function normalizeChannelId(id) {
+  if (!id || typeof id !== "string") return "";
+  return id.trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");  // Nur alphanumerisch
+}
+
+/**
+ * Erzeugt eine eindeutige Signatur für EPG-Deduplication
+ * @param {object} entry - EPG-Eintrag
+ * @returns {string} Signatur
+ */
+function getEPGEntrySignature(entry) {
+  if (!entry) return "";
+  const channel = (entry.channel || "").toString().trim();
+  const start = +(entry.start || entry.start_timestamp || 0);
+  const stop = +(entry.stop || entry.stop_timestamp || 0);
+  const title = (entry.title || "").toString().trim();
+  return `${channel}|${start}|${stop}|${title}`;
+}
+
 // ── Base64 Detection & Decoding ───────────────────────────────────────────
 
 // Strikte Base64-Erkennung
@@ -1593,62 +1644,78 @@ function getEPGEntryAtNow(entries) {
   return null;
 }
 
+/**
+ * Sucht aktuellen laufenden EPG-Titel aus dem Store
+ * Mit Fallback-Candidates: epg_channel_id → channel_id → name
+ * @param {object} ch - Channel-Objekt
+ * @returns {string|null} Aktueller Titel oder null
+ */
+function getCurrentEPGTitleFromStore(ch) {
+  if (!_epgStoreReady || !ch) return null;
+  
+  const now = Date.now() / 1000;  // Unix-Sekunden
+  const candidates = [
+    ch.epg_channel_id,
+    ch.channel_id,
+    ch.name
+  ].filter(c => c);  // Filtere undefined/null
+  
+  for (const candidate of candidates) {
+    const entries = getEPGForChannel(candidate);
+    if (!entries || entries.length === 0) continue;
+    
+    // Finde Eintrag der aktuell läuft (start <= now < stop)
+    const current = entries.find(e => 
+      typeof e.start_timestamp === "number" && 
+      typeof e.stop_timestamp === "number" &&
+      e.start_timestamp <= now && 
+      now < e.stop_timestamp
+    );
+    
+    if (current && current.title) {
+      return current.title;  // Titel wird in getChannelSubtitle dekodiert
+    }
+  }
+  
+  return null;
+}
+
 async function getChannelSubtitle(ch) {
-  // SCHRITT 1: epgStore zuerst (kein Netzwerk nötig)
-  if (_epgStoreReady && ch.epg_channel_id) {
-    const entries = getEPGForChannel(ch.epg_channel_id);
-    const now = Date.now() / 1000;
-    const active = entries.find(e => now >= e.start_timestamp && now < e.stop_timestamp);
-    if (active) {
+  // Prioritäts-Kaskade
+  
+  // Priorität 1: EPG aus Store (keine Verzögerung)
+  if (_epgStoreReady) {
+    const storeTitle = getCurrentEPGTitleFromStore(ch);
+    if (storeTitle) {
       // Dekodiere nur wenn Base64-ähnlich (strikte Prüfung)
-      let title = active.title || "";
-      if (title && isBase64String(title)) {
-        title = XtreamClient.decodeEPG(title);
+      let decoded = storeTitle;
+      if (isBase64String(storeTitle)) {
+        decoded = XtreamClient.decodeEPG(storeTitle);
       }
-      // Rückgabe nur wenn nicht leer, sonst Fallback
-      if (title && title !== "[Ungültige Zeichenfolge]") return title;
-    }
-  }
-
-  // Von Cache aus gecachtem _epgData nutzen, falls verfügbar
-  if (ch._epgData && Array.isArray(ch._epgData) && ch._epgData.length > 0) {
-    const current = getEPGEntryAtNow(ch._epgData);
-    if (current && current.title) {
-      let title = current.title || "";
-      // Dekodiere nur wenn Base64-ähnlich (strikte Prüfung)
-      if (title && isBase64String(title)) {
-        title = XtreamClient.decodeEPG(title);
+      if (decoded && decoded.trim()) {
+        return decoded;
       }
-      return title;
     }
   }
 
-  // Fallback: API abrufen (nur wenn nicht gecacht)
-  if (!state.client || !ch.stream_id) {
-    return ch.epg_channel_id || "Live";
+  // Priorität 2: API gepollter Titel (ch.now_playing_title)
+  if (ch.now_playing_title) {
+    let decoded = ch.now_playing_title;
+    if (isBase64String(ch.now_playing_title)) {
+      decoded = XtreamClient.decodeEPG(ch.now_playing_title);
+    }
+    if (decoded && decoded.trim()) {
+      return decoded;
+    }
   }
 
-  try {
-    const entries = await state.client.getEPG(ch.stream_id, 50);
-    if (!Array.isArray(entries) || !entries.length) {
-      return ch.epg_channel_id || "Live";
-    }
-
-    // Cache speichern
-    ch._epgData = entries;
-    ch._epgLastFetch = Date.now();
-
-    // Finde Eintrag im aktuellen Zeitfenster
-    const current = getEPGEntryAtNow(entries);
-    if (current && current.title) {
-      return XtreamClient.decodeEPG(current.title);
-    }
-
-    return ch.epg_channel_id || "Live";
-  } catch (err) {
-    console.warn("[getChannelSubtitle] API-Abfrage fehlgeschlagen für stream_id", ch.stream_id, err);
-    return ch.epg_channel_id || "Live";
+  // Priorität 3: Channel-Flag (ch.now_playing === 1) → verwende Channel-Titel
+  if (ch.now_playing === 1 && ch.name) {
+    return ch.name;
   }
+
+  // Priorität 4: Channel-ID oder "Live"
+  return ch.epg_channel_id || "Live";
 }
 
 // ── Background-EPG-Updater: Alle 60s EPG aktualisieren ──
@@ -1814,9 +1881,21 @@ function parseXMLTV(xmlString) {
   const result = new Map();
   const parser = new DOMParser();
   const doc = parser.parseFromString(xmlString, "text/xml");
+  
+  // Fehler erkennen
+  if (doc.querySelector("parsererror")) {
+    epgLog("[XMLTV] Parser-Fehler erkannt");
+    return result;
+  }
+  
   const progs = doc.querySelectorAll("programme");
-  epgLog("[EPG-STORE] " + progs.length + " <programme> Elemente");
+  epgLog("[XMLTV] " + progs.length + " <programme> Elemente");
+  
+  let validCount = 0;
+  let totalCount = 0;
+  
   progs.forEach(p => {
+    totalCount++;
     const ch = p.getAttribute("channel") || "";
     const start_timestamp = parseXMLTVTime(p.getAttribute("start") || "");
     const stop_timestamp = parseXMLTVTime(p.getAttribute("stop") || "");
@@ -1827,31 +1906,54 @@ function parseXMLTV(xmlString) {
     const imdbUrl = p.querySelector("imdb_url, imdburl, imdb_link")?.textContent || "";
     const genre = p.querySelector("genre")?.textContent || "";
     const year = p.querySelector("year, releasedate")?.textContent || "";
-    // Validierung: ungültige Daten filtern
-    if (!ch || !start_timestamp || !stop_timestamp || stop_timestamp <= start_timestamp) {
-      if (!ch || !start_timestamp) return;
-      epgLog("[EPG-STORE] XMLTV ungültig: ch=" + ch + ", start=" + start_timestamp + ", stop=" + stop_timestamp);
-      return;
+    
+    // Erstelle Entry-Objekt
+    const entry = {
+      channel: ch,
+      start_timestamp,
+      stop_timestamp,
+      title,
+      description: desc,
+      imdb_id: imdbId,
+      imdb_rating: imdbRating,
+      imdb_url: imdbUrl,
+      genre,
+      year
+    };
+    
+    // Validiere mit validateEPGEntry
+    if (!validateEPGEntry(entry)) {
+      return;  // Ungültig - überspringen
     }
+    
+    validCount++;
     if (!result.has(ch)) result.set(ch, []);
-    result.get(ch).push({ start_timestamp, stop_timestamp, title, description: desc, imdb_id: imdbId, imdb_rating: imdbRating, imdb_url: imdbUrl, genre, year });
+    result.get(ch).push(entry);
   });
+  
+  epgLog(`[XMLTV] ${validCount}/${totalCount} gültige Einträge`);
+  
   result.forEach(entries => entries.sort((a, b) => a.start_timestamp - b.start_timestamp));
   return result;
 }
 
 function parseAPIEpg(listings) {
   const result = new Map();
+  
+  if (!Array.isArray(listings)) {
+    epgLog("[API-EPG] Keine gültige Array - erhalten: " + typeof listings);
+    return result;
+  }
+  
+  let validCount = 0;
+  let totalCount = 0;
+  
   listings.forEach(e => {
+    totalCount++;
     const ch = e.channel_id || "";
-    const start_timestamp = +e.start_timestamp || 0;
-    const stop_timestamp = +e.stop_timestamp || 0;
-    // Validierung: ungültige Daten filtern
-    if (!ch || !start_timestamp || !stop_timestamp || stop_timestamp <= start_timestamp) {
-      if (!ch || !start_timestamp) return;
-      epgLog("[EPG-STORE] API ungültig: ch=" + ch + ", start=" + start_timestamp + ", stop=" + stop_timestamp);
-      return;
-    }
+    const start_timestamp = +(e.start_timestamp || e.start || 0);
+    const stop_timestamp = +(e.stop_timestamp || e.stop || 0);
+    
     // Dekodiere nur wenn Base64-ähnlich (strikte Prüfung)
     let title = e.title || "";
     if (title && isBase64String(title)) {
@@ -1866,9 +1968,33 @@ function parseAPIEpg(listings) {
     const imdbUrl = e.imdb_url || e.imdburl || e.imdb_link || "";
     const genre = e.genre || e.category || "";
     const year = e.release_year || e.releasedate || e.year || "";
+    
+    // Erstelle Entry-Objekt
+    const entry = {
+      channel: ch,
+      start_timestamp,
+      stop_timestamp,
+      title,
+      description: desc,
+      imdb_id: imdbId,
+      imdb_rating: imdbRating,
+      imdb_url: imdbUrl,
+      genre,
+      year
+    };
+    
+    // Validiere mit validateEPGEntry
+    if (!validateEPGEntry(entry)) {
+      return;  // Ungültig - überspringen
+    }
+    
+    validCount++;
     if (!result.has(ch)) result.set(ch, []);
-    result.get(ch).push({ start_timestamp, stop_timestamp, title, description: desc, imdb_id: imdbId, imdb_rating: imdbRating, imdb_url: imdbUrl, genre, year });
+    result.get(ch).push(entry);
   });
+  
+  epgLog(`[API-EPG] ${validCount}/${totalCount} gültige Einträge`);
+  
   result.forEach(entries => entries.sort((a, b) => a.start_timestamp - b.start_timestamp));
   return result;
 }
@@ -1893,17 +2019,68 @@ function renderEpgImdbMeta(entry) {
   return `<div class="epg-meta">${parts.join(" · ")}</div>`;
 }
 
+/**
+ * Merged API + XMLTV EPG mit Validierung und Signature-basierter Deduplication
+ * @param {Map} apiMap - API-EPG (channel → entries[])
+ * @param {Map} xmltvMap - XMLTV-EPG (channel → entries[])
+ * @returns {Map} Merged, validiert und dedupliziert
+ */
 function mergeEPGMaps(apiMap, xmltvMap) {
   const merged = new Map();
   const allChannels = new Set([...apiMap.keys(), ...xmltvMap.keys()]);
-  allChannels.forEach(ch => {
-    const apiEntries = apiMap.get(ch) || [];
-    const xmlEntries = xmltvMap.get(ch) || [];
-    const byStart = new Map();
-    apiEntries.forEach(e => byStart.set(e.start_timestamp, e));
-    xmlEntries.forEach(e => { if (!byStart.has(e.start_timestamp)) byStart.set(e.start_timestamp, e); });
-    merged.set(ch, [...byStart.values()].sort((a, b) => a.start_timestamp - b.start_timestamp));
-  });
+  
+  let apiValidCount = 0, apiTotalCount = 0;
+  let xmltvValidCount = 0, xmltvTotalCount = 0;
+  
+  for (const ch of allChannels) {
+    const apiEntries = (apiMap.get(ch) || []).map(e => ({...e, channel: ch}));
+    const xmltvEntries = (xmltvMap.get(ch) || []).map(e => ({...e, channel: ch}));
+    
+    // Validiere API-Einträge
+    const validApiEntries = [];
+    for (const e of apiEntries) {
+      apiTotalCount++;
+      if (validateEPGEntry(e)) {
+        validApiEntries.push(e);
+        apiValidCount++;
+      }
+    }
+    
+    // Validiere XMLTV-Einträge
+    const validXmltvEntries = [];
+    for (const e of xmltvEntries) {
+      xmltvTotalCount++;
+      if (validateEPGEntry(e)) {
+        validXmltvEntries.push(e);
+        xmltvValidCount++;
+      }
+    }
+    
+    // Merge mit Signature-basierter Deduplication
+    const signatures = new Set();
+    const merged_entries = [];
+    
+    for (const e of [...validApiEntries, ...validXmltvEntries]) {
+      const sig = getEPGEntrySignature(e);
+      if (!signatures.has(sig)) {
+        signatures.add(sig);
+        merged_entries.push(e);
+      }
+    }
+    
+    // Sortiere nach start_timestamp
+    merged_entries.sort((a, b) => a.start_timestamp - b.start_timestamp);
+    
+    // Nur nicht-leere Kanäle speichern
+    if (merged_entries.length > 0) {
+      merged.set(ch, merged_entries);
+    }
+  }
+  
+  // Logging
+  epgLog(`[EPG-STORE] API: ${apiValidCount}/${apiTotalCount} gültig; XMLTV: ${xmltvValidCount}/${xmltvTotalCount} gültig`);
+  epgLog(`[EPG-STORE] Merged: ${merged.size} Kanäle, ${Array.from(merged.values()).reduce((sum, arr) => sum + arr.length, 0)} Einträge`);
+  
   return merged;
 }
 
@@ -2112,13 +2289,46 @@ function refreshAllChannelSubtitles() {
   refreshAllChannelSubtitlesChunked();
 }
 
+/**
+ * 3-Tier Fallback-Matching für Channel-EPG
+ * Tier 1: Exakte Übereinstimmung
+ * Tier 2: Normalisierter Vergleich (trim, lowercase, alphanumeric)
+ * Tier 3: Substring-Matching mit Längensicherheit
+ */
 function getEPGForChannel(channelId) {
   if (!channelId || !_epgStoreReady) return [];
-  if (epgStore.has(channelId)) return epgStore.get(channelId);
-  const lower = channelId.toLowerCase();
-  for (const [key, val] of epgStore) {
-    if (key.toLowerCase() === lower) return val;
+  
+  const queryId = String(channelId).trim();
+  const queryNorm = normalizeChannelId(queryId);
+  const queryLen = queryNorm.length;
+  
+  // Tier 1: Exakte Übereinstimmung
+  if (epgStore.has(queryId)) {
+    return epgStore.get(queryId) || [];
   }
+  
+  // Tier 2: Normalisierter Vergleich
+  for (const [key, val] of epgStore) {
+    if (normalizeChannelId(key) === queryNorm) {
+      return val || [];
+    }
+  }
+  
+  // Tier 3: Substring-Matching (nur wenn Query > 4 Zeichen)
+  if (queryLen > 4) {
+    const minLength = Math.max(1, Math.floor(queryLen * 0.5));  // Mindestens 50% der Länge
+    for (const [key, val] of epgStore) {
+      const keyNorm = normalizeChannelId(key);
+      const keyLen = keyNorm.length;
+      const lenDiff = Math.abs(keyLen - queryLen);
+      
+      // Längensicherheit: Längendifferenz <= minLength
+      if (lenDiff <= minLength && keyNorm.includes(queryNorm)) {
+        return val || [];
+      }
+    }
+  }
+  
   return [];
 }
 
