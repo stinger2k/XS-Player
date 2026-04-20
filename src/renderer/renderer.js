@@ -971,6 +971,8 @@ console.log("[BOOT] renderer startup");
   window.addEventListener("resize", sendBounds);
   initWindowDrag();
   initWindowResize();
+  // Fenster-Dekoration auch beim Start anwenden (Login-Screen)
+  updateWindowDecorationDragState();
   
   // Lade gespeicherte Info-Panel Höhe
   try {
@@ -1565,9 +1567,7 @@ function showStreamsContent() {
 
 function showSettingsPanel() {
   // Settings werden in settings-panel (ohne cat-list) angezeigt
-  const streamsContent = $("streams-content");
   const settingsPanel = $("settings-panel");
-  if (streamsContent) streamsContent.classList.add("hidden");
   if (settingsPanel) {
     settingsPanel.classList.remove("hidden");
     // Explizit leeren bevor renderSettingsMenu aufgerufen wird
@@ -1604,9 +1604,9 @@ function renderSettingsMenu() {
     
     if (item.type === "checkbox" || item.type === "font-checkbox" || item.type === "icon-checkbox") {
       let label = item.label;
-      // Fügen Sie Sidebar-Toggle-Hinweis hinzu, wenn inaktiv
+      // Fügen Sie Sidebar-Toggle-Hinweis hinzu, wenn inaktiv (rot und bold)
       if (item.id === "sidebar" && !isActive) {
-        label += " [Alt+F5]";
+        label += ` <span style="color: #e05252; font-weight: bold;">[Alt+F5]</span>`;
       }
       return `<label class="settings-checkbox" data-setting-id="${item.id}">
         <input type="checkbox" ${isActive ? "checked" : ""} />
