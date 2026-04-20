@@ -1544,19 +1544,22 @@ function showStreamsContent() {
 }
 
 function showSettingsPanel() {
-  // Neue Implementierung: Settings als Kategorien anzeigen
-  showStreamsContent();
+  // Settings werden in settings-panel (ohne cat-list) angezeigt
+  const streamsContent = $("streams-content");
+  const settingsPanel = $("settings-panel");
+  if (streamsContent) streamsContent.classList.add("hidden");
+  if (settingsPanel) settingsPanel.classList.remove("hidden");
   renderSettingsMenu();
 }
 
 function renderSettingsMenu() {
-  const catList = $("cat-list");
-  const chList = $("ch-list");
+  const settingsPanel = $("settings-panel");
+  if (!settingsPanel) return;
   
-  // Rendern Sie Settings-Menüpunkte wie Kategorien
-  catList.innerHTML = SETTINGS_MENU.map(item => {
+  // Generieren Sie HTML für alle Settings-Menüpunkte
+  const menuHTML = SETTINGS_MENU.map(item => {
     if (item.type === "separator") {
-      return '<div class="cat-item" style="height:1px;background:var(--bg2);margin:4px 0;cursor:default;pointer-events:none"></div>';
+      return '<div style="height:1px;background:var(--bg2);margin:6px 0"></div>';
     }
     
     // Bestimmen Sie, ob der Menüpunkt aktiv ist
@@ -1571,51 +1574,62 @@ function renderSettingsMenu() {
       else if (item.stateKey === "showLogTabs") isActive = state.showLogTabs;
     }
     
-    return `<div class="cat-item${isActive ? " active" : ""}" data-setting-id="${item.id}" data-setting-type="${item.type}">
-      ${isActive ? "✓ " : "  "}${item.label}
-    </div>`;
+    if (item.type === "checkbox") {
+      return `<label class="settings-checkbox" data-setting-id="${item.id}">
+        <input type="checkbox" ${isActive ? "checked" : ""} />
+        <span>${item.label}</span>
+      </label>`;
+    } else if (item.type === "button") {
+      return `<button class="settings-btn" data-setting-id="${item.id}" data-action="${item.action}">${item.label}</button>`;
+    }
   }).join("");
   
-  // ch-list als Info-Bereich für aktuelle Einstellungen
-  chList.innerHTML = '<div style="color:var(--text2);padding:12px;font-size:calc(11px*var(--font-scale))">Einstellung ändern: Klicken Sie auf einen Menüpunkt</div>';
+  // Alle Einstellungen in einem Container anzeigen
+  settingsPanel.innerHTML = `
+    <div class="settings-menu">
+      ${menuHTML}
+    </div>
+  `;
   
-  // Event-Handler für Settings-Menüpunkte
-  catList.querySelectorAll("[data-setting-id]").forEach(el => {
+  // Event-Handler für Checkboxes
+  settingsPanel.querySelectorAll(".settings-checkbox").forEach(el => {
     el.addEventListener("click", () => {
       const settingId = el.dataset.settingId;
-      const settingType = el.dataset.settingType;
-      
       const settingItem = SETTINGS_MENU.find(s => s.id === settingId);
-      if (!settingItem || settingItem.type === "separator") return;
+      if (!settingItem) return;
       
-      if (settingItem.type === "checkbox") {
-        // Toggle den entsprechenden State
-        if (settingItem.stateKey === "sidebar") {
-          state.ui.sidebar = !state.ui.sidebar;
-          toggleSidebar();
-        } else if (settingItem.stateKey === "info") {
-          state.ui.info = !state.ui.info;
-          toggleInfoPanel();
-        } else if (settingItem.stateKey === "controls") {
-          state.ui.controls = !state.ui.controls;
-          toggleControls();
-        } else if (settingItem.stateKey === "osd") {
-          state.ui.osd = !state.ui.osd;
-          toggleOSD();
-        } else if (settingItem.stateKey === "resumeEnabled") {
-          state.resumeEnabled = !state.resumeEnabled;
-        } else if (settingItem.stateKey === "windowDecoration") {
-          state.windowDecoration = !state.windowDecoration;
-        } else if (settingItem.stateKey === "showLogTabs") {
-          state.showLogTabs = !state.showLogTabs;
-          updateLogTabsVisibility();
-        }
-        saveSession();
-        renderSettingsMenu();
-      } else if (settingItem.type === "button" && settingItem.action) {
-        const fontScale = { font80: 0.8, font100: 1.0, font125: 1.25, font150: 1.5 }[settingItem.action];
-        if (fontScale) applyFontScale(fontScale);
+      if (settingItem.stateKey === "sidebar") {
+        state.ui.sidebar = !state.ui.sidebar;
+        toggleSidebar();
+      } else if (settingItem.stateKey === "info") {
+        state.ui.info = !state.ui.info;
+        toggleInfoPanel();
+      } else if (settingItem.stateKey === "controls") {
+        state.ui.controls = !state.ui.controls;
+        toggleControls();
+      } else if (settingItem.stateKey === "osd") {
+        state.ui.osd = !state.ui.osd;
+        toggleOSD();
+      } else if (settingItem.stateKey === "resumeEnabled") {
+        state.resumeEnabled = !state.resumeEnabled;
+      } else if (settingItem.stateKey === "windowDecoration") {
+        state.windowDecoration = !state.windowDecoration;
+      } else if (settingItem.stateKey === "showLogTabs") {
+        state.showLogTabs = !state.showLogTabs;
+        updateLogTabsVisibility();
       }
+      saveSession();
+      renderSettingsMenu();
+    });
+  });
+  
+  // Event-Handler für Buttons
+  settingsPanel.querySelectorAll(".settings-btn").forEach(el => {
+    el.addEventListener("click", () => {
+      const action = el.dataset.action;
+      const fontScale = { font80: 0.8, font100: 1.0, font125: 1.25, font150: 1.5 }[action];
+      if (fontScale) applyFontScale(fontScale);
+      renderSettingsMenu();
     });
   });
 }
