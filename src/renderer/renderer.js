@@ -102,8 +102,8 @@ function getEPGEntrySignature(entry) {
 function isBase64String(s) {
   if (!s || typeof s !== "string") return false;
   const trimmed = s.trim();
-  // Mindestens 12 Zeichen, Längsprüfung mod 4, kein Whitespace
-  if (trimmed.length < 12 || (trimmed.length % 4) !== 0 || /\s/.test(s)) return false;
+  // Mindestens 4 Zeichen (gültiges Base64 Minimum), mod 4 Länge, kein Whitespace
+  if (trimmed.length < 4 || (trimmed.length % 4) !== 0 || /\s/.test(s)) return false;
   // Nur Base64-Zeichen + max 2 = am Ende
   return /^[A-Za-z0-9+\/]*={0,2}$/.test(trimmed);
 }
@@ -218,13 +218,13 @@ class XtreamClient {
     if (!s || typeof s !== "string") return "";
     
     // Strikte Base64-Erkennung: 
-    // 1. Mindestens 12 Zeichen (echte Daten)
+    // 1. Mindestens 4 Zeichen (echte Daten)
     // 2. Korrektes Padding (0-2 '=' am Ende)
     // 3. Kein Whitespace
     // 4. Nur Base64-Zeichen
     // 5. Wenn Padding: dann richtige Länge mod 4
     const trimmed = s.trim();
-    if (trimmed.length < 12 || /\s/.test(trimmed)) return s;
+    if (trimmed.length < 4 || /\s/.test(trimmed)) return s;
     
     // Pattern: nur alphanumerisch + + / und max 2 = am Ende
     if (!/^[A-Za-z0-9+\/]*={0,2}$/.test(trimmed)) return s;
@@ -491,6 +491,7 @@ let _logFilter = "";
 const _mpvLogBuffer = [];
 const _rendererLogBuffer = [];
 const _epgLogBuffer = [];
+const _epgExtendedLogBuffer = [];  // Für detaillierte EPG-Auslesefunktion Tracking
 const _debugLogBuffer = [];
 let _lastDebugLogMessage = "";
 
@@ -522,7 +523,7 @@ function switchPanel(panel) {
   document.querySelectorAll(".ptab").forEach(b => {
     b.classList.toggle("active", b.dataset.panel === panel);
   });
-  ["panel-now-next","panel-stream-info","panel-renderer-log","panel-epg-log","panel-log","panel-debug-log"].forEach(id =>
+  ["panel-now-next","panel-stream-info","panel-renderer-log","panel-epg-log","panel-epg-extended-log","panel-log","panel-debug-log"].forEach(id =>
     $(id).classList.toggle("hidden", id !== "panel-" + panel));
 
   const active = $("panel-" + panel);
@@ -668,6 +669,45 @@ function initWindowResize() {
   });
 }
 
+function initInfoPanelResize() {
+  const handle = $("info-panel-resize-handle");
+  const panel = $("info-panel");
+  if (!handle || !panel) return;
+
+  let resizeState = null;
+
+  const onMouseMove = (e) => {
+    if (!resizeState) return;
+    const { startY, startHeight } = resizeState;
+    const dy = e.screenY - startY;
+    // Nach unten ziehen = Panel verkleinern (Höhe reduzieren)
+    const newHeight = Math.max(100, startHeight - dy);  // Min 100px
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty("--info-h", newHeight + "px");
+    localStorage.setItem("xs_info_panel_height", String(newHeight));
+  };
+
+  const onMouseUp = () => {
+    resizeState = null;
+    window.removeEventListener("mousemove", onMouseMove);
+    window.removeEventListener("mouseup", onMouseUp);
+    handle.style.background = "transparent";
+  };
+
+  handle.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const rect = panel.getBoundingClientRect();
+    resizeState = {
+      startY: e.screenY,
+      startHeight: rect.height
+    };
+    handle.style.background = "rgba(100, 200, 255, 0.5)";
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  });
+}
+
 function setSidebarOpen(open) {
   // Controls, Tab-Leiste und Info-Panel mit Sidebar mitverschieben
   ["controls-bar", "panel-tab-bar", "info-panel"].forEach(id =>
@@ -808,6 +848,17 @@ console.log("[BOOT] renderer startup");
   window.addEventListener("resize", sendBounds);
   initWindowDrag();
   initWindowResize();
+  
+  // Lade gespeicherte Info-Panel Höhe
+  try {
+    const savedHeight = localStorage.getItem("xs_info_panel_height");
+    if (savedHeight && Number.isFinite(+savedHeight)) {
+      const h = Math.max(100, +savedHeight);
+      document.documentElement.style.setProperty("--info-h", h + "px");
+    }
+  } catch {}
+  
+  initInfoPanelResize();
 
   api.onPlaying(({ title }) => {
     console.log("[UI] onPlaying:", title);
@@ -1681,7 +1732,8 @@ function getCurrentEPGTitleFromStore(ch) {
 }
 
 async function getChannelSubtitle(ch) {
-  // Prioritäts-Kaskade
+  // Prioritäts-Kaskade mit Debug-Logging
+  const chName = ch.name || ch.epg_channel_id || "?";
   
   // Priorität 1: EPG aus Store (keine Verzögerung)
   if (_epgStoreReady) {
@@ -1689,10 +1741,12 @@ async function getChannelSubtitle(ch) {
     if (storeTitle) {
       // Dekodiere nur wenn Base64-ähnlich (strikte Prüfung)
       let decoded = storeTitle;
-      if (isBase64String(storeTitle)) {
+      const wasBase64 = isBase64String(storeTitle);
+      if (wasBase64) {
         decoded = XtreamClient.decodeEPG(storeTitle);
       }
       if (decoded && decoded.trim()) {
+        epgLog(`[LOAD-Store] "${storeTitle}"${wasBase64 ? ' (B64)' : ''} → "${decoded}" [${chName}]`);
         return decoded;
       }
     }
@@ -1701,21 +1755,26 @@ async function getChannelSubtitle(ch) {
   // Priorität 2: API gepollter Titel (ch.now_playing_title)
   if (ch.now_playing_title) {
     let decoded = ch.now_playing_title;
-    if (isBase64String(ch.now_playing_title)) {
+    const wasBase64 = isBase64String(ch.now_playing_title);
+    if (wasBase64) {
       decoded = XtreamClient.decodeEPG(ch.now_playing_title);
     }
     if (decoded && decoded.trim()) {
+      epgLog(`[LOAD-API] "${ch.now_playing_title}"${wasBase64 ? ' (B64)' : ''} → "${decoded}" [${chName}]`);
       return decoded;
     }
   }
 
   // Priorität 3: Channel-Flag (ch.now_playing === 1) → verwende Channel-Titel
   if (ch.now_playing === 1 && ch.name) {
+    epgLog(`[LOAD-Flag] now_playing=1 → "${ch.name}" [${chName}]`);
     return ch.name;
   }
 
   // Priorität 4: Channel-ID oder "Live"
-  return ch.epg_channel_id || "Live";
+  const fallback = ch.epg_channel_id || "Live";
+  epgLog(`[LOAD-Fallback] → "${fallback}" [${chName}]`);
+  return fallback;
 }
 
 // ── Background-EPG-Updater: Alle 60s EPG aktualisieren ──
@@ -2498,12 +2557,16 @@ function renderEPGEntries(container) {
     const isActive = now >= startTs && now < endTs;
     const imdbMeta = renderEpgImdbMeta(e);
     if (isActive) activeFound = true;
+    
+    // Escape HTML in der Beschreibung aber erhalte Zeilenumbrüche
+    const descEscaped = desc ? desc.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;") : "";
+    
     return `<div class="epg-row${isActive ? " epg-active" : ""}" data-start="${startTs}" data-end="${endTs}">
       <div class="epg-time">${time}–${endTime}</div>
       <div class="epg-body">
         <div class="epg-title">${isActive ? "▶ " : ""}${title}</div>
         ${imdbMeta}
-        ${desc ? `<div class="epg-desc">${desc.slice(0, 150)}${desc.length > 150 ? "…" : ""}</div>` : ""}
+        ${descEscaped ? `<div class="epg-desc">${descEscaped}</div>` : ""}
       </div>
     </div>`;
   }).join("");
@@ -3216,6 +3279,19 @@ function _refreshEpgLog() {
   container.scrollTop = container.scrollHeight;
 }
 
+function _refreshEpgExtendedLog() {
+  if (_logPaused) return;
+  const container = $("panel-epg-extended-log-content");
+  if (!container) return;
+  let entries = _epgExtendedLogBuffer;
+  if (_logFilter.trim()) {
+    const q = _logFilter.trim().toLowerCase();
+    entries = entries.filter(l => l.toLowerCase().includes(q));
+  }
+  container.innerHTML = entries.map(line => `<div>${_escapeHtml(line)}</div>`).join("");
+  container.scrollTop = container.scrollHeight;
+}
+
 function _refreshDebugLog() {
   if (_logPaused) return;
   const container = $("panel-debug-log-content");
@@ -3274,6 +3350,14 @@ function epgLog(msg) {
   const line = `[${_ts()}] ${msg}`;
   _epgLogBuffer.push(line);
   if (_epgLogBuffer.length > 300) _epgLogBuffer.shift();
+  
+  // Speichere auch im erweiterten Log wenn es ein LOAD-* Eintrag ist
+  if (msg.startsWith("[LOAD-")) {
+    _epgExtendedLogBuffer.push(line);
+    if (_epgExtendedLogBuffer.length > 500) _epgExtendedLogBuffer.shift();
+    if (state.activePanel === "epg-extended-log") _refreshEpgExtendedLog();
+  }
+  
   if (state.activePanel === "epg-log") _refreshEpgLog();
 }
 

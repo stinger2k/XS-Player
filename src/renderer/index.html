@@ -187,6 +187,7 @@
       <button class="ptab" data-panel="stream-info">Stream-Info</button>
       <button class="ptab log-tab" data-panel="renderer-log">Renderer-Log</button>
       <button class="ptab log-tab" data-panel="epg-log">EPG-Log</button>
+      <button class="ptab log-tab" data-panel="epg-extended-log">EPG-Log-erw.</button>
       <button class="ptab log-tab" data-panel="log">mpv-Log</button>
       <button class="ptab log-tab" data-panel="debug-log">Debug-Log</button>
       <button id="btn-switch-profile" class="osd-btn" title="Profil wechseln">⇄</button>
@@ -225,6 +226,13 @@
       </div>
       <div id="panel-epg-log-content" class="log-content"></div>
     </div>
+    <div class="panel-body hidden log-panel" id="panel-epg-extended-log">
+      <div class="log-toprow">
+        <button type="button" class="log-toggle log-btn" title="Pause/Weiter">⏸</button>
+        <input type="text" id="epg-extended-log-search" class="log-search" placeholder="Auslesefunktion filtern..." />
+      </div>
+      <div id="panel-epg-extended-log-content" class="log-content"></div>
+    </div>
     <div class="panel-body hidden log-panel" id="panel-log">
       <div class="log-toprow">
         <button type="button" id="mpv-log-toggle" class="log-toggle log-btn" title="Pause/Weiter">⏸</button>
@@ -239,6 +247,7 @@
       </div>
       <div id="panel-debug-log-content" class="log-content"></div>
     </div>
+    <div class="info-panel-resize-handle" id="info-panel-resize-handle"></div>
   </div>
 
   <!-- Controls unten -->

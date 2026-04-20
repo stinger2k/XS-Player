@@ -480,6 +480,20 @@ body.window-decoration-off .resize-handles {
 .info-panel.hidden       { display: none !important; }
 .info-panel.sidebar-open { left: var(--sidebar-w); }
 
+.info-panel-resize-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  cursor: ns-resize;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+.info-panel-resize-handle:hover {
+  background-color: var(--accent, rgba(100, 200, 255, 0.3));
+}
+
 .panel-tabs .osd-btn {
   margin-left: 6px;
 }
@@ -591,7 +605,18 @@ input[type=range] { width: 90px; height: 4px; cursor: pointer; accent-color: var
 .epg-title { font-size: 13px; font-weight: 500; color: var(--text0); }
 .epg-meta { font-size: 11px; color: var(--text2); margin: 4px 0 0; }
 .epg-meta a { color: var(--acc); text-decoration: underline; }
-.epg-desc  { font-family: var(--mono); font-size: 11px; color: var(--text2); margin-top: 2px; }
+.epg-desc  { 
+  font-family: var(--mono); 
+  font-size: 11px; 
+  color: var(--text2); 
+  margin-top: 2px;
+  white-space: pre-wrap;        /* Zeilenumbruchunterstützung */
+  word-wrap: break-word;         /* Wortumbruch bei langen Wörtern */
+  line-height: 1.4;              /* Auto-Zeilenhöhe */
+  max-height: 200px;             /* Max Höhe für große Beschreibungen */
+  overflow-y: auto;              /* Scroll wenn zu groß */
+  padding: 4px 2px;
+}
 /* EPG: aktuell laufende Sendung — hervorgehoben wie aktive Kategorie */
 .epg-row.epg-active {
   background: rgba(79,142,247,0.08); border-left-color: var(--acc);
