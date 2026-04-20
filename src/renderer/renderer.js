@@ -1504,10 +1504,10 @@ function getEPGEntryAtNow(entries) {
   for (const entry of entries) {
     if (!entry) continue;
     
-    const startMs = parseEPGTimestamp(entry.start);
-    const endMs = parseEPGTimestamp(entry.end);
+    const startMs = (entry.start_timestamp || 0) * 1000;
+    const endMs = (entry.stop_timestamp || 0) * 1000;
     
-    if (startMs === null || endMs === null) continue;
+    if (startMs === 0 || endMs === 0) continue;
     
     // Zeitfenster-Check mit Puffer (±1 Sekunde für Rounding-Fehler)
     if (startMs - 1000 <= now && now < endMs + 1000) {
@@ -1523,7 +1523,7 @@ async function getChannelSubtitle(ch) {
   if (_epgStoreReady && ch.epg_channel_id) {
     const entries = getEPGForChannel(ch.epg_channel_id);
     const now = Date.now() / 1000;
-    const active = entries.find(e => now >= e.start && now < e.stop);
+    const active = entries.find(e => now >= e.start_timestamp && now < e.stop_timestamp);
     if (active) {
       // Dekodiere nur wenn es möglich Base64 ist (API-EPG)
       let title = active.title || "";
@@ -1738,8 +1738,8 @@ function parseXMLTV(xmlString) {
   epgLog("[EPG-STORE] " + progs.length + " <programme> Elemente");
   progs.forEach(p => {
     const ch = p.getAttribute("channel") || "";
-    const start = parseXMLTVTime(p.getAttribute("start") || "");
-    const stop = parseXMLTVTime(p.getAttribute("stop") || "");
+    const start_timestamp = parseXMLTVTime(p.getAttribute("start") || "");
+    const stop_timestamp = parseXMLTVTime(p.getAttribute("stop") || "");
     const title = p.querySelector("title")?.textContent || "";
     const desc = p.querySelector("desc")?.textContent || "";
     const imdbId = p.querySelector("imdb, imdb_id, imdbid")?.textContent || "";
@@ -1747,11 +1747,16 @@ function parseXMLTV(xmlString) {
     const imdbUrl = p.querySelector("imdb_url, imdburl, imdb_link")?.textContent || "";
     const genre = p.querySelector("genre")?.textContent || "";
     const year = p.querySelector("year, releasedate")?.textContent || "";
-    if (!ch || !start) return;
+    // Validierung: ungültige Daten filtern
+    if (!ch || !start_timestamp || !stop_timestamp || stop_timestamp <= start_timestamp) {
+      if (!ch || !start_timestamp) return;
+      epgLog("[EPG-STORE] XMLTV ungültig: ch=" + ch + ", start=" + start_timestamp + ", stop=" + stop_timestamp);
+      return;
+    }
     if (!result.has(ch)) result.set(ch, []);
-    result.get(ch).push({ start, stop, title, description: desc, imdb_id: imdbId, imdb_rating: imdbRating, imdb_url: imdbUrl, genre, year });
+    result.get(ch).push({ start_timestamp, stop_timestamp, title, description: desc, imdb_id: imdbId, imdb_rating: imdbRating, imdb_url: imdbUrl, genre, year });
   });
-  result.forEach(entries => entries.sort((a, b) => a.start - b.start));
+  result.forEach(entries => entries.sort((a, b) => a.start_timestamp - b.start_timestamp));
   return result;
 }
 
@@ -1759,8 +1764,14 @@ function parseAPIEpg(listings) {
   const result = new Map();
   listings.forEach(e => {
     const ch = e.channel_id || "";
-    const start = +e.start_timestamp || 0;
-    const stop = +e.stop_timestamp || 0;
+    const start_timestamp = +e.start_timestamp || 0;
+    const stop_timestamp = +e.stop_timestamp || 0;
+    // Validierung: ungültige Daten filtern
+    if (!ch || !start_timestamp || !stop_timestamp || stop_timestamp <= start_timestamp) {
+      if (!ch || !start_timestamp) return;
+      epgLog("[EPG-STORE] API ungültig: ch=" + ch + ", start=" + start_timestamp + ", stop=" + stop_timestamp);
+      return;
+    }
     // Dekodiere nur wenn Base64-ähnlich
     let title = e.title || "";
     if (title && /^[A-Za-z0-9+/]*={0,2}$/.test(title)) {
@@ -1775,11 +1786,10 @@ function parseAPIEpg(listings) {
     const imdbUrl = e.imdb_url || e.imdburl || e.imdb_link || "";
     const genre = e.genre || e.category || "";
     const year = e.release_year || e.releasedate || e.year || "";
-    if (!ch || !start) return;
     if (!result.has(ch)) result.set(ch, []);
-    result.get(ch).push({ start, stop, title, description: desc, imdb_id: imdbId, imdb_rating: imdbRating, imdb_url: imdbUrl, genre, year });
+    result.get(ch).push({ start_timestamp, stop_timestamp, title, description: desc, imdb_id: imdbId, imdb_rating: imdbRating, imdb_url: imdbUrl, genre, year });
   });
-  result.forEach(entries => entries.sort((a, b) => a.start - b.start));
+  result.forEach(entries => entries.sort((a, b) => a.start_timestamp - b.start_timestamp));
   return result;
 }
 
@@ -1810,9 +1820,9 @@ function mergeEPGMaps(apiMap, xmltvMap) {
     const apiEntries = apiMap.get(ch) || [];
     const xmlEntries = xmltvMap.get(ch) || [];
     const byStart = new Map();
-    apiEntries.forEach(e => byStart.set(e.start, e));
-    xmlEntries.forEach(e => { if (!byStart.has(e.start)) byStart.set(e.start, e); });
-    merged.set(ch, [...byStart.values()].sort((a, b) => a.start - b.start));
+    apiEntries.forEach(e => byStart.set(e.start_timestamp, e));
+    xmlEntries.forEach(e => { if (!byStart.has(e.start_timestamp)) byStart.set(e.start_timestamp, e); });
+    merged.set(ch, [...byStart.values()].sort((a, b) => a.start_timestamp - b.start_timestamp));
   });
   return merged;
 }
@@ -1823,6 +1833,28 @@ async function initEPGStore() {
   _epgStoreReady = false;
   let apiMap = new Map();
   let xmltvMap = new Map();
+  
+  // 7-Tage Cache-Prüfung
+  const CACHE_KEY = "xs_epg_cache_" + (state.activeProfile?.id || "");
+  const CACHE_TTL = 7 * 24 * 60 * 60 * 1000; // 7 Tage in ms
+  let cachedData = null;
+  
+  try {
+    const cached = localStorage.getItem(CACHE_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      const age = Date.now() - (parsed.timestamp || 0);
+      if (age < CACHE_TTL) {
+        epgLog("[EPG-STORE] Cache gültig (Alter: " + Math.floor(age / 1000 / 60) + " min)");
+        cachedData = parsed.data;
+      } else {
+        epgLog("[EPG-STORE] Cache abgelaufen (Alter: " + Math.floor(age / 1000 / 60 / 60 / 24) + " Tage)");
+        localStorage.removeItem(CACHE_KEY);
+      }
+    }
+  } catch (err) {
+    epgLog("[EPG-STORE] Cache-Lesefehler: " + err.message);
+  }
 
   try {
     epgLog("[EPG-STORE] Lade XMLTV…");
@@ -1835,16 +1867,21 @@ async function initEPGStore() {
         fullEntries.forEach(e => {
           const ch = e.channel || "";
           if (!ch) return;
-          const start = +e.start_timestamp || 0;
-          const stop = +e.stop_timestamp || 0;
+          const start_timestamp = +e.start_timestamp || 0;
+          const stop_timestamp = +e.stop_timestamp || 0;
+          // Validierung: ungültige Daten filtern
+          if (!start_timestamp || !stop_timestamp || stop_timestamp <= start_timestamp) {
+            if (!start_timestamp) return;
+            epgLog("[EPG-STORE] XMLTV ungültig: ch=" + ch + ", start=" + start_timestamp + ", stop=" + stop_timestamp);
+            return;
+          }
           // Titel sind bereits im Worker dekodiert, nicht nochmal dekodieren!
           const title = e.title || "";
           const desc = e.description || "";
-          if (!start) return;
           if (!xmltvMap.has(ch)) xmltvMap.set(ch, []);
-          xmltvMap.get(ch).push({ start, stop, title, description: desc });
+          xmltvMap.get(ch).push({ start_timestamp, stop_timestamp, title, description: desc });
         });
-        xmltvMap.forEach(entries => entries.sort((a, b) => a.start - b.start));
+        xmltvMap.forEach(entries => entries.sort((a, b) => a.start_timestamp - b.start_timestamp));
       }
     }
     epgLog("[EPG-STORE] XMLTV Kanäle: " + xmltvMap.size);
@@ -1861,7 +1898,24 @@ async function initEPGStore() {
     epgLog("[EPG-STORE] API-Fehler: " + (err.message || err));
   }
 
-  const merged = mergeEPGMaps(apiMap, xmltvMap);
+  // Merged-Daten speichern oder Cache verwenden
+  let merged = mergeEPGMaps(apiMap, xmltvMap);
+  
+  if (merged.size > 0) {
+    // Neue Daten vorhanden - speichern als Cache
+    const cacheData = Array.from(merged.entries());
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ data: cacheData, timestamp: Date.now() }));
+      epgLog("[EPG-STORE] Cache aktualisiert");
+    } catch (err) {
+      epgLog("[EPG-STORE] Cache-Schreibfehler: " + err.message);
+    }
+  } else if (cachedData) {
+    // Keine neuen Daten - Cache verwenden
+    merged = new Map(cachedData);
+    epgLog("[EPG-STORE] Verwende gecachte Daten");
+  }
+
   epgStore.clear();
   merged.forEach((entries, ch) => epgStore.set(ch, entries));
   _epgStoreReady = true;
@@ -1919,7 +1973,7 @@ function refreshAllChannelSubtitlesChunked(channels = null) {
       if (!ch || !ch.epg_channel_id) continue;
 
       const entries = getEPGForChannel(ch.epg_channel_id);
-      const active = entries.find(e => now >= e.start && now < e.stop);
+      const active = entries.find(e => now >= e.start_timestamp && now < e.stop_timestamp);
 
       let displayTitle = "";
       if (active && active.title) {
@@ -2015,11 +2069,11 @@ async function loadEPG(streamId) {
 
     const entries = await state.client.getEPG(streamId, 50);
     epgLog("[EPG] " + entries.length + " Einträge empfangen");
-    // Normalisiere sofort: API-EPG hat start/stop als Zahlen, konvertiere zu start_timestamp/stop_timestamp
+    // Normalisiere sofort: Stelle sicher, dass alle Einträge start_timestamp und stop_timestamp verwenden
     const normalized = entries.map(e => ({
       ...e,
-      start_timestamp: e.start || e.start_timestamp,
-      stop_timestamp: e.stop || e.stop_timestamp
+      start_timestamp: +e.start_timestamp || +e.start || 0,
+      stop_timestamp: +e.stop_timestamp || +e.stop || 0
     }));
     _epgEntries = normalized;
     if (!entries.length) {
@@ -2051,16 +2105,18 @@ async function loadEPG(streamId) {
         } else {
           // Merge short_epg + full_xmltv; full wins (mehr Daten / Korrektionen)
           const map = new Map();
-          // WICHTIG: Normalisiere Felder — API hat start/stop, XMLTV auch
-          const keyFor = e => `${e.start || e.start_timestamp}|${e.stop || e.stop_timestamp}`;
+          // WICHTIG: Normalisiere Felder auf start_timestamp/stop_timestamp
+          const keyFor = e => `${e.start_timestamp || 0}|${e.stop_timestamp || 0}`;
           for (const entry of _epgEntries) {
-            // Normalisiere: sicherstelle start/stop Felder existieren
+            // Stelle sicher, dass alle Einträge start_timestamp/stop_timestamp haben
             const normalized = {
               ...entry,
-              start: entry.start || entry.start_timestamp,
-              stop: entry.stop || entry.stop_timestamp
+              start_timestamp: +entry.start_timestamp || +entry.start || 0,
+              stop_timestamp: +entry.stop_timestamp || +entry.stop || 0
             };
-            map.set(keyFor(normalized), normalized);
+            if (normalized.start_timestamp && normalized.stop_timestamp && normalized.stop_timestamp > normalized.start_timestamp) {
+              map.set(keyFor(normalized), normalized);
+            }
           }
           const shortChannelFromEpg = (_epgEntries.find(e => e.channel_id || e.epg_channel_id) || {}).channel_id || (_epgEntries.find(e => e.channel_id || e.epg_channel_id) || {}).epg_channel_id || null;
           const channelId = shortChannelFromEpg ? String(shortChannelFromEpg).trim() : (state.currentEpgChannelId ? String(state.currentEpgChannelId).trim() : null);
@@ -2091,15 +2147,15 @@ async function loadEPG(streamId) {
 
           epgLog('[XMLTV]  gefiltert, ' + filteredFull.length +' zusätzliche Einträge gefunden für Kanal "' + maybeChannel + '"');
           for (const entry of filteredFull) {
-            // Normalisiere auch XMLTV-Einträge: sicherstelle BEIDE Feldtypen
+            // Normalisiere auch XMLTV-Einträge: stelle sicher, dass start_timestamp/stop_timestamp gesetzt sind
             const normalized = {
               ...entry,
-              start: entry.start || entry.start_timestamp,
-              stop: entry.stop || entry.stop_timestamp,
-              start_timestamp: entry.start_timestamp || entry.start,
-              stop_timestamp: entry.stop_timestamp || entry.stop
+              start_timestamp: +entry.start_timestamp || +entry.start || 0,
+              stop_timestamp: +entry.stop_timestamp || +entry.stop || 0
             };
-            map.set(keyFor(normalized), normalized);
+            if (normalized.start_timestamp && normalized.stop_timestamp && normalized.stop_timestamp > normalized.start_timestamp) {
+              map.set(keyFor(normalized), normalized);
+            }
           }
           // Sortiere nach normalisiertem start_timestamp-Feld
           const merged = Array.from(map.values())
