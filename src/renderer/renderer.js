@@ -294,6 +294,11 @@ const SETTINGS_MENU = [
   { id: "font100",     label: "Schriftgröße 100%",          type: "font-checkbox", scale: 1.0 },
   { id: "font125",     label: "Schriftgröße 125%",          type: "font-checkbox", scale: 1.25 },
   { id: "font150",     label: "Schriftgröße 150%",          type: "font-checkbox", scale: 1.5 },
+  { id: "sep3",        label: "",                           type: "separator" },
+  { id: "icon80",      label: "Icon-Größe 80%",             type: "icon-checkbox", scale: 0.8 },
+  { id: "icon100",     label: "Icon-Größe 100%",            type: "icon-checkbox", scale: 1.0 },
+  { id: "icon125",     label: "Icon-Größe 125%",            type: "icon-checkbox", scale: 1.25 },
+  { id: "icon150",     label: "Icon-Größe 150%",            type: "icon-checkbox", scale: 1.5 },
 ];
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -1593,9 +1598,11 @@ function renderSettingsMenu() {
       else if (item.stateKey === "showLogTabs") isActive = state.showLogTabs;
     } else if (item.type === "font-checkbox") {
       isActive = Math.abs(state.fontScale - item.scale) < 0.01;
+    } else if (item.type === "icon-checkbox") {
+      isActive = Math.abs(state.imageScale - item.scale) < 0.01;
     }
     
-    if (item.type === "checkbox" || item.type === "font-checkbox") {
+    if (item.type === "checkbox" || item.type === "font-checkbox" || item.type === "icon-checkbox") {
       let label = item.label;
       // Fügen Sie Sidebar-Toggle-Hinweis hinzu, wenn inaktiv
       if (item.id === "sidebar" && !isActive) {
@@ -1615,13 +1622,11 @@ function renderSettingsMenu() {
     </div>
   `;
   
-  // Event-Handler für Checkboxes
-  settingsPanel.querySelectorAll(".settings-checkbox").forEach(el => {
-    el.addEventListener("click", (e) => {
-      // Verhindere Default-Checkbox-Toggle
-      e.preventDefault();
-      
-      const settingId = el.dataset.settingId;
+  // Event-Handler für Checkboxes - direkter Input-Click Handler
+  settingsPanel.querySelectorAll(".settings-checkbox input[type='checkbox']").forEach(input => {
+    input.addEventListener("change", () => {
+      const label = input.closest(".settings-checkbox");
+      const settingId = label.dataset.settingId;
       const settingItem = SETTINGS_MENU.find(s => s.id === settingId);
       if (!settingItem) return;
       
@@ -1629,16 +1634,16 @@ function renderSettingsMenu() {
         // Toggle den entsprechenden State
         if (settingItem.stateKey === "sidebar") {
           state.ui.sidebar = !state.ui.sidebar;
-          toggleSidebar();
+          setUI("sidebar", state.ui.sidebar);
         } else if (settingItem.stateKey === "info") {
           state.ui.info = !state.ui.info;
-          toggleInfoPanel();
+          setUI("info", state.ui.info);
         } else if (settingItem.stateKey === "controls") {
           state.ui.controls = !state.ui.controls;
-          toggleControls();
+          setUI("controls", state.ui.controls);
         } else if (settingItem.stateKey === "osd") {
           state.ui.osd = !state.ui.osd;
-          toggleOSD();
+          setUI("osd", state.ui.osd);
         } else if (settingItem.stateKey === "resumeEnabled") {
           state.resumeEnabled = !state.resumeEnabled;
         } else if (settingItem.stateKey === "windowDecoration") {
@@ -1649,10 +1654,16 @@ function renderSettingsMenu() {
         }
         saveSession();
         renderSettingsMenu();
-        sendBounds();
+        if (settingItem.stateKey === "sidebar" || settingItem.stateKey === "info" || settingItem.stateKey === "controls" || settingItem.stateKey === "osd") {
+          sendBounds();
+        }
       } else if (settingItem.type === "font-checkbox") {
         // Schriftgröße ändern
         applyFontScale(settingItem.scale);
+        renderSettingsMenu();
+      } else if (settingItem.type === "icon-checkbox") {
+        // Icon-Größe ändern
+        applyImageScale(settingItem.scale);
         renderSettingsMenu();
       }
     });
