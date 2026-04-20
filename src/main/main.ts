@@ -65,6 +65,19 @@ function saveProfiles(s: ProfileStore) {
   try { fs.mkdirSync(path.dirname(profilesPath), { recursive: true }); fs.writeFileSync(profilesPath, JSON.stringify(s, null, 2), "utf8"); } catch {}
 }
 
+// ─── Window State Store (before showing window) ──────────────────────────────
+
+interface WindowState { x?: number; y?: number; width?: number; height?: number; }
+
+const windowStatePath = path.join(app.getPath("userData"), "window-state.json");
+function loadWindowState(): WindowState {
+  try { if (fs.existsSync(windowStatePath)) return JSON.parse(fs.readFileSync(windowStatePath, "utf8")); } catch {}
+  return {};
+}
+function saveWindowState(state: WindowState) {
+  try { fs.mkdirSync(path.dirname(windowStatePath), { recursive: true }); fs.writeFileSync(windowStatePath, JSON.stringify(state, null, 2), "utf8"); } catch {}
+}
+
 // ─── PS Script Runner ────────────────────────────────────────────────────────
 
 function runPs(lines: string[], filename: string, timeout = 5000): string {
@@ -861,8 +874,12 @@ function createWindow() {
 
   const appIcon = path.join(__dirname, "..", "..", "ressources", "logo.ico");
 
-  mainWindow = new BrowserWindow({
-    width: 1280, height: 800, minWidth: 900, minHeight: 600,
+  // Lade gespeicherte Window-State vor Fenster-Erstellung
+  const savedState = loadWindowState();
+  const windowConfig: any = {
+    minWidth: 900, minHeight: 600,
+    width: savedState.width || 1280,
+    height: savedState.height || 800,
     backgroundColor: "#000000",
     frame: true,
     autoHideMenuBar: true,
@@ -875,7 +892,15 @@ function createWindow() {
       sandbox: false,
     },
     show: false,
-  });
+  };
+
+  // Wende Position an, wenn gespeichert
+  if (typeof savedState.x === "number" && typeof savedState.y === "number") {
+    windowConfig.x = Math.round(savedState.x);
+    windowConfig.y = Math.round(savedState.y);
+  }
+
+  mainWindow = new BrowserWindow(windowConfig);
 
   mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
   mainWindow.once("ready-to-show", () => {
@@ -889,8 +914,20 @@ function createWindow() {
     mainWindow?.webContents.send("mpv:resize");
     mpv.syncBoundsFromWindow();
   };
-  mainWindow.on("resize", notify);
-  mainWindow.on("move",   notify);
+  mainWindow.on("resize", () => {
+    notify();
+    // Speichere Window-State bei jeder Größenänderung
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const bounds = mainWindow.getBounds();
+    saveWindowState({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
+  });
+  mainWindow.on("move", () => {
+    notify();
+    // Speichere Window-State bei jeder Positionsänderung
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const bounds = mainWindow.getBounds();
+    saveWindowState({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
+  });
 
   mpv.setWindow(mainWindow);
   console.log("[MPV] Pfad: " + findMpv());
@@ -970,7 +1007,14 @@ app.whenReady().then(async () => {
 });
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
-app.on("before-quit", async () => { await mpv.quit(); });
+app.on("before-quit", async () => {
+  // Speichere finale Window-State vor Quit
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const bounds = mainWindow.getBounds();
+    saveWindowState({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
+  }
+  await mpv.quit();
+});
 
 // ─── IPC ──────────────────────────────────────────────────────────────────────
 
@@ -1032,6 +1076,8 @@ ipcMain.handle("window:setBounds", (_, bounds: { x: number; y: number; width: nu
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const { x, y, width, height } = bounds;
   mainWindow.setBounds({ x: Math.round(x), y: Math.round(y), width: Math.max(220, Math.round(width)), height: Math.max(180, Math.round(height)) });
+  // Speichere Window-State für nächsten Start
+  saveWindowState({ x: Math.round(x), y: Math.round(y), width: Math.max(220, Math.round(width)), height: Math.max(180, Math.round(height)) });
 });
 ipcMain.handle("window:setPosition", (_, x: number, y: number) => {
   try {
