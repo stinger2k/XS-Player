@@ -333,6 +333,25 @@ function saveSession() {
   try { localStorage.setItem(key, JSON.stringify(data)); } catch {}
 }
 
+// ── Debounced Session Save: verzögert Writes bis App-Ende ──────────────────
+let _saveSessionTimer = null;
+function debouncedSaveSession() {
+  if (_saveSessionTimer) clearTimeout(_saveSessionTimer);
+  _saveSessionTimer = setTimeout(() => {
+    _saveSessionTimer = null;
+    saveSession();
+  }, 2000);
+}
+
+// Sofort speichern beim beforeunload
+window.addEventListener("beforeunload", () => {
+  if (_saveSessionTimer) {
+    clearTimeout(_saveSessionTimer);
+    _saveSessionTimer = null;
+    saveSession();
+  }
+});
+
 function loadSession() {
   if (!state.activeProfile) return null;
   const key = "xs_session_" + state.activeProfile.id;
@@ -518,7 +537,7 @@ function initWindowResize() {
   };
 
   const onMouseUp = () => {
-    if (resizeState && state.windowBounds) saveSession();
+    if (resizeState && state.windowBounds) debouncedSaveSession();
     resizeState = null;
     window.removeEventListener("mousemove", onMouseMove);
     window.removeEventListener("mouseup", onMouseUp);
@@ -1220,14 +1239,14 @@ function updateSettingsButtonStates() {
 function applyFontScale(scale) {
   state.fontScale = scale;
   document.documentElement.style.setProperty("--font-scale", scale);
-  saveSession();
+  debouncedSaveSession();
   updateSettingsButtonStates();
 }
 
 function applyImageScale(scale) {
   state.imageScale = scale;
   document.documentElement.style.setProperty("--image-scale", scale);
-  saveSession();
+  debouncedSaveSession();
   updateSettingsButtonStates();
 }
 
@@ -1283,17 +1302,17 @@ function showSettingsPanel() {
           break;
         case "chk-resume":
           state.resumeEnabled = !state.resumeEnabled;
-          saveSession();
+          debouncedSaveSession();
           break;
         case "chk-log-tabs":
           state.showLogTabs = !state.showLogTabs;
           updateLogTabVisibility();
-          saveSession();
+          debouncedSaveSession();
           break;
         case "chk-window-decoration":
           state.windowDecoration = !state.windowDecoration;
           updateWindowDecorationDragState();
-          saveSession();
+          debouncedSaveSession();
           api.setWindowDecoration(state.windowDecoration);
           break;
       }
