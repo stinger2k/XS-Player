@@ -466,7 +466,7 @@ body.window-decoration-off .resize-handles {
 
 /* ── Info-Panel: aufklappbar über der Tab-Leiste ── */
 .info-panel {
-  position: absolute; z-index: 150;
+  position: absolute; z-index: 170;
   left: 0; right: 0;
   bottom: calc(var(--ctrl-h) + var(--tab-h));
   height: var(--info-h); overflow: hidden;
@@ -475,6 +475,7 @@ body.window-decoration-off .resize-handles {
   display: flex; flex-direction: column;
   transform: translateY(110%);
   transition: transform 0.08s ease, left var(--sidebar-transition);
+  padding-top: 6px;
 }
 .info-panel.open         { transform: translateY(0); }
 .info-panel.hidden       { display: none !important; }
@@ -485,10 +486,11 @@ body.window-decoration-off .resize-handles {
   top: 0;
   left: 0;
   right: 0;
-  height: 4px;
+  height: 6px;
   cursor: ns-resize;
   background: transparent;
   transition: background-color 0.15s ease;
+  z-index: 2;
 }
 .info-panel-resize-handle:hover {
   background-color: var(--accent, rgba(100, 200, 255, 0.3));

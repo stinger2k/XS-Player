@@ -539,6 +539,9 @@ function switchPanel(panel) {
   if (panel === "renderer-log" || panel === "epg-log" || panel === "log") {
     _refreshCurrentLogPanel();
     active.scrollTop = active.scrollHeight;
+  } else if (panel === "epg-extended-log") {
+    _refreshEpgExtendedLog();
+    active.scrollTop = active.scrollHeight;
   } else if (panel === "stream-info") {
     active.scrollTop = _streamInfoScrollTop;
   }
@@ -1748,6 +1751,7 @@ function getCurrentEPGTitleFromStore(ch) {
 async function getChannelSubtitle(ch) {
   // Prioritäts-Kaskade mit Debug-Logging
   const chName = ch.name || ch.epg_channel_id || "?";
+  epgLog(`[LOAD-START] Versuche Titel für [${chName}]`);
   
   // Priorität 1: EPG aus Store (keine Verzögerung)
   if (_epgStoreReady) {
@@ -1764,6 +1768,9 @@ async function getChannelSubtitle(ch) {
         return decoded;
       }
     }
+    epgLog(`[LOAD-Store] Kein Titel gefunden [${chName}]`);
+  } else {
+    epgLog(`[LOAD-Store] EPG-Store nicht bereit [${chName}]`);
   }
 
   // Priorität 2: API gepollter Titel (ch.now_playing_title)
@@ -1777,6 +1784,9 @@ async function getChannelSubtitle(ch) {
       epgLog(`[LOAD-API] "${ch.now_playing_title}"${wasBase64 ? ' (B64)' : ''} → "${decoded}" [${chName}]`);
       return decoded;
     }
+    epgLog(`[LOAD-API] Dekodierung fehlgeschlagen [${chName}]`);
+  } else {
+    epgLog(`[LOAD-API] Kein now_playing_title [${chName}]`);
   }
 
   // Priorität 3: Channel-Flag (ch.now_playing === 1) → verwende Channel-Titel
@@ -1784,6 +1794,7 @@ async function getChannelSubtitle(ch) {
     epgLog(`[LOAD-Flag] now_playing=1 → "${ch.name}" [${chName}]`);
     return ch.name;
   }
+  epgLog(`[LOAD-Flag] now_playing !== 1 oder kein ch.name [${chName}]`);
 
   // Priorität 4: Channel-ID oder "Live"
   const fallback = ch.epg_channel_id || "Live";
