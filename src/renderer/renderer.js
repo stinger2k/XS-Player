@@ -153,20 +153,32 @@ class XtreamClient {
   seriesUrl(id, ext="mkv") { return `${this.base}/series/${this.user}/${this.pass}/${id}.${ext}`; }
   static decodeEPG(s) {
     if (!s || typeof s !== "string") return "";
+    // Verbesserte Base64-Erkennung: mindestens 8 Zeichen, korrektes Padding
+    const isLikelyBase64 = s.length >= 8 && /^[A-Za-z0-9+\/]+={0,2}$/.test(s);
+    if (!isLikelyBase64) return s; // Nicht Base64 → Original zurückgeben
+    
     let raw;
     try {
       raw = atob(s);
-    } catch {
-      return s;
+    } catch (e) {
+      console.warn("[EPG] Base64 decode failed:", s.slice(0, 20), e.message);
+      return s; // Dekodierung fehlgeschlagen → Original
     }
+    
     try {
       const bytes = new Uint8Array(raw.length);
       for (let i = 0; i < raw.length; i += 1) {
         bytes[i] = raw.charCodeAt(i);
       }
       return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    } catch {
-      return raw;
+    } catch (e) {
+      console.warn("[EPG] UTF-8 decode failed:", s.slice(0, 20), e.message);
+      // Fallback: versuche mit lossy: true
+      try {
+        return new TextDecoder("utf-8", { fatal: false }).decode(new Uint8Array(raw.split('').map(c => c.charCodeAt(0))));
+      } catch {
+        return s; // Gib Original zurück wenn alles fehlschlägt
+      }
     }
   }
 }
@@ -1544,9 +1556,9 @@ async function getChannelSubtitle(ch) {
     const now = Date.now() / 1000;
     const active = entries.find(e => now >= e.start_timestamp && now < e.stop_timestamp);
     if (active) {
-      // Dekodiere nur wenn es möglich Base64 ist (API-EPG)
+      // Dekodiere nur wenn Base64-ähnlich (mindestens 8 Zeichen)
       let title = active.title || "";
-      if (title && /^[A-Za-z0-9+/]*={0,2}$/.test(title)) {
+      if (title && title.length >= 8 && /^[A-Za-z0-9+/]{8,}={0,2}$/.test(title)) {
         title = XtreamClient.decodeEPG(title);
       }
       // Rückgabe nur wenn nicht leer, sonst Fallback
@@ -1558,7 +1570,12 @@ async function getChannelSubtitle(ch) {
   if (ch._epgData && Array.isArray(ch._epgData) && ch._epgData.length > 0) {
     const current = getEPGEntryAtNow(ch._epgData);
     if (current && current.title) {
-      return XtreamClient.decodeEPG(current.title);
+      let title = current.title || "";
+      // Dekodiere nur wenn Base64-ähnlich (mindestens 8 Zeichen)
+      if (title && title.length >= 8 && /^[A-Za-z0-9+/]{8,}={0,2}$/.test(title)) {
+        title = XtreamClient.decodeEPG(title);
+      }
+      return title;
     }
   }
 
@@ -1791,13 +1808,13 @@ function parseAPIEpg(listings) {
       epgLog("[EPG-STORE] API ungültig: ch=" + ch + ", start=" + start_timestamp + ", stop=" + stop_timestamp);
       return;
     }
-    // Dekodiere nur wenn Base64-ähnlich
+    // Dekodiere nur wenn Base64-ähnlich (mindestens 8 Zeichen)
     let title = e.title || "";
-    if (title && /^[A-Za-z0-9+/]*={0,2}$/.test(title)) {
+    if (title && title.length >= 8 && /^[A-Za-z0-9+/]{8,}={0,2}$/.test(title)) {
       title = XtreamClient.decodeEPG(title);
     }
     let desc = e.description || "";
-    if (desc && /^[A-Za-z0-9+/]*={0,2}$/.test(desc)) {
+    if (desc && desc.length >= 8 && /^[A-Za-z0-9+/]{8,}={0,2}$/.test(desc)) {
       desc = XtreamClient.decodeEPG(desc);
     }
     const imdbId = e.imdb_id || e.imdbid || e.imdb || e.imdbID || e.imdbId || "";
@@ -2210,13 +2227,14 @@ function renderEPGEntries(container) {
   let activeFound = false;
   container.innerHTML = _epgEntries.map((e, idx) => {
     // Dekodiere nur Base64-ähnliche Strings (API-EPG), XMLTV ist bereits Klartext
+    // Mindestens 8 Zeichen für echte Base64-Daten
     let title = e.title || "";
-    if (title && /^[A-Za-z0-9+/]*={0,2}$/.test(title)) {
+    if (title && title.length >= 8 && /^[A-Za-z0-9+/]{8,}={0,2}$/.test(title)) {
       title = XtreamClient.decodeEPG(title);
     }
 
     let desc = e.description || "";
-    if (desc && /^[A-Za-z0-9+/]*={0,2}$/.test(desc)) {
+    if (desc && desc.length >= 8 && /^[A-Za-z0-9+/]{8,}={0,2}$/.test(desc)) {
       desc = XtreamClient.decodeEPG(desc);
     }
     const startTs = +e.start_timestamp;
@@ -2275,10 +2293,18 @@ function startEPGTimer() {
           if (ch && ch.epg_channel_id) {
             const entries = getEPGForChannel(ch.epg_channel_id);
             const now2 = Date.now() / 1000;
-            const active = entries.find(e => now2 >= e.start && now2 < e.stop);
+            // BUGFIX: Verwende standardisierte Feldnamen start_timestamp/stop_timestamp
+            const active = entries.find(e => now2 >= e.start_timestamp && now2 < e.stop_timestamp);
             if (active && active.title) {
               const label = el.querySelector(".ch-now");
-              if (label) label.textContent = active.title;
+              if (label) {
+                // Dekodiere nur wenn Base64-ähnlich
+                let title = active.title || "";
+                if (title && /^[A-Za-z0-9+\/]{8,}={0,2}$/.test(title)) {
+                  title = XtreamClient.decodeEPG(title);
+                }
+                label.textContent = title;
+              }
             }
           }
         }
