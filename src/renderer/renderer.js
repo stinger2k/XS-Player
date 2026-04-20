@@ -587,45 +587,6 @@ function setUI(key, visible) {
 
 function toggleUI(key) { setUI(key, !state.ui[key]); }
 
-// ── Kontextmenü ───────────────────────────────────────────────────────────────
-
-const ctxMenu = $("ctx-menu");
-
-function showCtxMenu(x, y) {
-  ctxMenu.querySelectorAll(".ctx-item").forEach(el => {
-    const action = el.dataset.action;
-    const checked = {
-      "toggle-sidebar":  state.ui.sidebar,
-      "toggle-info":     state.ui.info,
-      "toggle-controls": state.ui.controls,
-      "toggle-osd":      state.ui.osd,
-      "toggle-resume":   state.resumeEnabled,
-      "toggle-log-tabs": state.showLogTabs,
-      "toggle-window-decoration": state.windowDecoration,
-    }[action];
-    if (checked !== undefined) el.classList.toggle("checked", checked);
-  });
-
-  // mpv ist ein natives Win32-Fenster und liegt IMMER über DOM-Elementen.
-  // Deshalb mpv temporär ausblenden solange das Kontextmenü offen ist.
-  api.hideMpv();
-
-  ctxMenu.classList.remove("hidden");
-  const mw = ctxMenu.offsetWidth  || 220;
-  const mh = ctxMenu.offsetHeight || 280;
-  ctxMenu.style.left = Math.min(x, window.innerWidth  - mw - 8) + "px";
-  ctxMenu.style.top  = Math.min(y, window.innerHeight - mh - 8) + "px";
-}
-
-async function hideCtxMenu() {
-  ctxMenu.classList.add("hidden");
-  // Prüfen ob letzter hideMpv() von stopStream kam (Flag in main.ts)
-  const hidden = await api.isMpvHidden();
-  if (!hidden) {
-    api.showMpv();
-  }
-}
-
 // ── Fullscreen Toggle ────────────────────────────────────────────────────────
 
 function toggleFullscreen() {
@@ -638,13 +599,15 @@ if (mpvClickCatcher) {
   mpvClickCatcher.addEventListener("dblclick", toggleFullscreen);
   mpvClickCatcher.addEventListener("pointerdown", e => {
     if (e.button !== 2) return;
-    console.log("[UI] click-catcher pointerdown button=2");
+    console.log("[UI] Rechtsklick: toggle Sidebar/Controls");
     e.preventDefault();
     e.stopPropagation();
-    handleRightClick(e.clientX, e.clientY);
+    // Rechtsklick togglet Sidebar und Controls
+    const nextVisible = !state.ui.sidebar;
+    setUI("sidebar",  nextVisible);
+    setUI("controls", nextVisible);
   });
   mpvClickCatcher.addEventListener("contextmenu", e => {
-    console.log("[UI] click-catcher contextmenu");
     e.preventDefault();
     e.stopPropagation();
   });
@@ -656,68 +619,6 @@ if (mpvClickCatcher) {
 document.addEventListener("fullscreenchange", () => {
   console.log("[UI] fullscreenchange");
   setTimeout(sendBounds, 1);
-});
-
-// ── Rechtsklick-Handling ─────────────────────────────────────────────────────
-
-function handleRightClick(x, y) {
-  console.log("[UI] handleRightClick at", x, y, "menuOpen:", !ctxMenu.classList.contains("hidden"));
-  // Wenn Menü offen → nur schließen
-  if (!ctxMenu.classList.contains("hidden")) {
-    hideCtxMenu();
-    return;
-  }
-  const ctxEnabled = $("chk-ctx-menu")?.checked;
-  if (ctxEnabled) {
-    showCtxMenu(x, y);
-  } else {
-    const nextVisible = !state.ui.sidebar;
-    setUI("sidebar",  nextVisible);
-    setUI("controls", nextVisible);
-  }
-}
-
-// Document contextmenu fallback disabled to avoid duplicate handling.
-// document.addEventListener("contextmenu", e => {
-//   if (!$("player-screen").classList.contains("active")) return;
-//   e.preventDefault();
-//   console.log("[UI] document contextmenu fallback");
-//   handleRightClick(e.clientX, e.clientY);
-// });
-
-document.addEventListener("click", e => {
-  if (!ctxMenu.contains(e.target)) hideCtxMenu();
-});
-
-ctxMenu.querySelectorAll(".ctx-item").forEach(el => {
-  el.addEventListener("click", async () => {
-    hideCtxMenu();
-    switch (el.dataset.action) {
-      case "toggle-sidebar":  toggleUI("sidebar");  break;
-      case "toggle-info":     toggleUI("info");     break;
-      case "toggle-controls": toggleUI("controls"); break;
-      case "toggle-osd":      toggleUI("osd");      break;
-      case "toggle-resume":
-        state.resumeEnabled = !state.resumeEnabled;
-        saveSession();
-        break;
-      case "toggle-log-tabs":
-        state.showLogTabs = !state.showLogTabs;
-        updateLogTabVisibility();
-        saveSession();
-        break;
-      case "toggle-window-decoration":
-        state.windowDecoration = !state.windowDecoration;
-        updateWindowDecorationDragState();
-        saveSession();
-        api.setWindowDecoration(state.windowDecoration);
-        break;
-      case "switch-profile":  switchToLogin();      break;
-      case "fullscreen":
-        toggleFullscreen();
-        break;
-    }
-  });
 });
 
 // ── Bounds Sender ─────────────────────────────────────────────────────────────
@@ -1279,22 +1180,92 @@ document.querySelectorAll("#login-screen input").forEach(i =>
 
 // ── Navigation ────────────────────────────────────────────────────────────────
 
+function updateSettingsCheckboxes() {
+  if ($("chk-sidebar")) $("chk-sidebar").checked = state.ui.sidebar;
+  if ($("chk-info")) $("chk-info").checked = state.ui.info;
+  if ($("chk-controls")) $("chk-controls").checked = state.ui.controls;
+  if ($("chk-osd")) $("chk-osd").checked = state.ui.osd;
+  if ($("chk-resume")) $("chk-resume").checked = state.resumeEnabled;
+  if ($("chk-log-tabs")) $("chk-log-tabs").checked = state.showLogTabs;
+  if ($("chk-window-decoration")) $("chk-window-decoration").checked = state.windowDecoration;
+}
+
+function showStreamsContent() {
+  const streamsContent = $("streams-content");
+  const settingsPanel = $("settings-panel");
+  if (streamsContent) streamsContent.classList.remove("hidden");
+  if (settingsPanel) settingsPanel.classList.add("hidden");
+}
+
+function showSettingsPanel() {
+  const streamsContent = $("streams-content");
+  const settingsPanel = $("settings-panel");
+  if (streamsContent) streamsContent.classList.add("hidden");
+  if (settingsPanel) settingsPanel.classList.remove("hidden");
+  updateSettingsCheckboxes();
+}
+
+// Attach checkbox listeners
+["chk-sidebar", "chk-info", "chk-controls", "chk-osd", "chk-resume", "chk-log-tabs", "chk-window-decoration"].forEach(id => {
+  const el = $(id);
+  if (el) {
+    el.addEventListener("change", async () => {
+      switch(id) {
+        case "chk-sidebar":
+          toggleUI("sidebar");
+          break;
+        case "chk-info":
+          toggleUI("info");
+          break;
+        case "chk-controls":
+          toggleUI("controls");
+          break;
+        case "chk-osd":
+          toggleUI("osd");
+          break;
+        case "chk-resume":
+          state.resumeEnabled = !state.resumeEnabled;
+          saveSession();
+          break;
+        case "chk-log-tabs":
+          state.showLogTabs = !state.showLogTabs;
+          updateLogTabVisibility();
+          saveSession();
+          break;
+        case "chk-window-decoration":
+          state.windowDecoration = !state.windowDecoration;
+          updateWindowDecorationDragState();
+          saveSession();
+          api.setWindowDecoration(state.windowDecoration);
+          break;
+      }
+      updateSettingsCheckboxes();
+    });
+  }
+});
+
 document.querySelectorAll(".nav-pill").forEach(btn => {
   btn.addEventListener("click", async () => {
     document.querySelectorAll(".nav-pill").forEach(b => b.classList.remove("active"));
     btn.classList.add("active");
     state.mode = btn.dataset.view;
-    state.selCat = state.selCatPerMode[state.mode] || null;
-    saveSession();
-    $("search").value = "";
-    // Scroll-Position der Kanalliste zurücksetzen beim Moduswechsel
-    $("ch-list").scrollTop = 0;
-    if (state.mode==="live")   await loadLiveChannels();
-    if (state.mode==="vod")    await loadVOD();
-    if (state.mode==="series") await loadSeries();
-    if (state.mode==="radio")  await loadRadio();
-    // Gespeicherte Kategorie wiederherstellen + zum aktiven Kanal scrollen
-    await restoreCategoryAndScroll();
+    
+    if (state.mode === "settings") {
+      showSettingsPanel();
+    } else {
+      showStreamsContent();
+      state.selCat = state.selCatPerMode[state.mode] || null;
+      saveSession();
+      $("search").value = "";
+      // Scroll-Position der Kanalliste zurücksetzen beim Moduswechsel
+      $("ch-list").scrollTop = 0;
+      if (state.mode==="live")   await loadLiveChannels();
+      if (state.mode==="vod")    await loadVOD();
+      if (state.mode==="series") await loadSeries();
+      if (state.mode==="radio")  await loadRadio();
+      // Gespeicherte Kategorie wiederherstellen + zum aktiven Kanal scrollen
+      await restoreCategoryAndScroll();
+    }
   });
 });
 

@@ -105,16 +105,58 @@
         <button class="nav-pill" data-view="vod">VOD</button>
         <button class="nav-pill" data-view="series">Serien</button>
         <button class="nav-pill" data-view="radio">Radio</button>
+        <button class="nav-pill" data-view="settings">⚙</button>
       </div>
       <button class="btn-icon" id="btn-close-sidebar" title="Schließen">✕</button>
     </div>
     <div class="search-bar">
       <input id="search" type="text" placeholder="Suchen…" spellcheck="false" />
     </div>
-    <!-- Kategorien als horizontale Filter-Tabs -->
-    <div class="cat-scroll" id="cat-list"></div>
-    <!-- Kanalliste -->
-    <div class="channel-scroll" id="ch-list"></div>
+    
+    <!-- Stream-Content (Kategorien + Kanäle) -->
+    <div id="streams-content" class="streams-content">
+      <div class="cat-scroll" id="cat-list"></div>
+      <div class="channel-scroll" id="ch-list"></div>
+    </div>
+    
+    <!-- Settings Panel -->
+    <div id="settings-panel" class="settings-panel hidden">
+      <div class="settings-section">
+        <div class="settings-title">Anzeigeoptionen</div>
+        <label class="settings-checkbox">
+          <input type="checkbox" id="chk-sidebar" />
+          <span>Sidebar anzeigen</span>
+        </label>
+        <label class="settings-checkbox">
+          <input type="checkbox" id="chk-info" />
+          <span>Info-Panel anzeigen</span>
+        </label>
+        <label class="settings-checkbox">
+          <input type="checkbox" id="chk-controls" />
+          <span>Steuerung anzeigen</span>
+        </label>
+        <label class="settings-checkbox">
+          <input type="checkbox" id="chk-osd" />
+          <span>OSD-Leiste anzeigen</span>
+        </label>
+      </div>
+      
+      <div class="settings-section">
+        <div class="settings-title">Weitere Optionen</div>
+        <label class="settings-checkbox">
+          <input type="checkbox" id="chk-resume" />
+          <span>Letzte Wiedergabe fortsetzen</span>
+        </label>
+        <label class="settings-checkbox">
+          <input type="checkbox" id="chk-log-tabs" />
+          <span>Log-Tabs anzeigen</span>
+        </label>
+        <label class="settings-checkbox">
+          <input type="checkbox" id="chk-window-decoration" />
+          <span>Fensterdekoration</span>
+        </label>
+      </div>
+    </div>
   </div>
 
   <!-- Tab-Leiste (immer sichtbar, Klick zieht Info-Panel auf) -->
@@ -127,9 +169,6 @@
       <button class="ptab log-tab" data-panel="epg-log">EPG-Log</button>
       <button class="ptab log-tab" data-panel="log">mpv-Log</button>
       <button class="ptab log-tab" data-panel="debug-log">Debug-Log</button>
-      <label class="osd-checkbox" title="Rechtsklick-Menü aktivieren">
-        <input type="checkbox" id="chk-ctx-menu" /><span>Menü</span>
-      </label>
       <button id="btn-switch-profile" class="osd-btn" title="Profil wechseln">⇄</button>
       <span id="panel-toggle-icon" class="panel-toggle-icon">▲</span>
     </div>
@@ -204,21 +243,6 @@
       <input type="range" id="seek-bar" min="0" max="100" value="0" step="0.1" />
       <span id="seek-dur" class="ctrl-label">0:00</span>
     </div>
-  </div>
-
-  <!-- Kontextmenü -->
-  <div id="ctx-menu" class="ctx-menu hidden">
-    <div class="ctx-item" data-action="toggle-sidebar">📺  Kanalliste</div>
-    <div class="ctx-item" data-action="toggle-info">📋  EPG / Info</div>
-    <div class="ctx-item" data-action="toggle-controls">🎛  Steuerung</div>
-    <div class="ctx-sep"></div>
-    <div class="ctx-item" data-action="toggle-osd">🔢  OSD-Leiste</div>
-    <div class="ctx-item" data-action="toggle-resume">🔄  Letzte Wiedergabe fortsetzen</div>
-    <div class="ctx-item" data-action="toggle-log-tabs">📝  Log-Tabs anzeigen</div>
-    <div class="ctx-item" data-action="toggle-window-decoration">🪟  Fensterdekoration</div>
-    <div class="ctx-sep"></div>
-    <div class="ctx-item" data-action="switch-profile">⇄  Profil wechseln</div>
-    <div class="ctx-item" data-action="fullscreen">⛶  Vollbild</div>
   </div>
 
 </div>

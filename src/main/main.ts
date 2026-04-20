@@ -480,7 +480,7 @@ class MpvManager {
       "--idle=yes",
       "--really-quiet=no",
       "--msg-level=all=debug",
-      "--geometry=" + this.vp.width + "x" + this.vp.height, // + "+32000+32000",
+      "--geometry=" + this.vp.width + "x" + this.vp.height + "+32000+32000",
       "--no-border",
       "--focus-on=never",
       "--keep-open=yes",

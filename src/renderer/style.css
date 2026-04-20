@@ -233,7 +233,6 @@ body.window-decoration-off .resize-handles {
 .osd-top button,
 .osd-top input,
 .osd-top label,
-.osd-top .osd-checkbox,
 .osd-top .window-controls {
   -webkit-app-region: no-drag;
 }
@@ -247,24 +246,6 @@ body.window-decoration-off .resize-handles {
 .osd-status {
   display: flex; align-items: center; gap: 6px;
   font-family: var(--mono); font-size: 11px; color: var(--text1); flex-shrink: 0;
-}
-.osd-checkbox {
-  display: flex; align-items: center; gap: 5px; cursor: pointer; flex-shrink: 0;
-  font-family: var(--mono); font-size: 11px; color: var(--text1);
-  padding: 3px 8px; border-radius: 4px; border: 0.5px solid var(--border2);
-  transition: all 0.12s; user-select: none;
-}
-.osd-checkbox:hover { color: var(--text0); border-color: var(--acc); }
-.osd-checkbox input[type=checkbox] {
-  appearance: none; -webkit-appearance: none;
-  width: 13px; height: 13px; border-radius: 3px;
-  border: 0.5px solid var(--border2); background: var(--bg3);
-  cursor: pointer; position: relative; flex-shrink: 0; transition: all 0.12s;
-}
-.osd-checkbox input[type=checkbox]:checked { background: var(--acc); border-color: var(--acc); }
-.osd-checkbox input[type=checkbox]:checked::after {
-  content: ""; position: absolute; left: 3px; top: 1px; width: 5px; height: 8px;
-  border: 2px solid #fff; border-top: none; border-left: none; transform: rotate(45deg);
 }
 .osd-btn {
   background: transparent; border: 0.5px solid var(--border2);
@@ -387,6 +368,44 @@ body.window-decoration-off .resize-handles {
 .live-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--red); flex-shrink: 0; animation: pulse 2s infinite; }
 @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
 
+/* ── Sidebar Content & Settings ──────────────────────────────────────────── */
+.streams-content { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.settings-panel {
+  flex: 1; overflow-y: auto; padding: 12px 0; display: flex; flex-direction: column;
+}
+.settings-panel.hidden { display: none; }
+.settings-section {
+  padding: 0 10px; margin-bottom: 16px;
+}
+.settings-title {
+  font-family: var(--mono); font-size: 10px; color: var(--text2);
+  letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 6px 0 8px 0; margin-bottom: 4px;
+}
+.settings-checkbox {
+  display: flex; align-items: center; gap: 8px; cursor: pointer;
+  padding: 8px; border-radius: 4px; transition: background 0.1s;
+  user-select: none;
+}
+.settings-checkbox:hover { background: rgba(255,255,255,0.04); }
+.settings-checkbox input[type=checkbox] {
+  appearance: none; -webkit-appearance: none;
+  width: 13px; height: 13px; border-radius: 3px;
+  border: 0.5px solid var(--border2); background: var(--bg3);
+  cursor: pointer; flex-shrink: 0; transition: all 0.12s;
+  position: relative;
+}
+.settings-checkbox input[type=checkbox]:checked {
+  background: var(--acc); border-color: var(--acc);
+}
+.settings-checkbox input[type=checkbox]:checked::after {
+  content: ""; position: absolute; left: 3px; top: 1px; width: 5px; height: 8px;
+  border: 2px solid #fff; border-top: none; border-left: none; transform: rotate(45deg);
+}
+.settings-checkbox span {
+  font-size: 12px; color: var(--text0);
+}
+
 /* ── Tab-Leiste: immer sichtbar, verschiebt sich mit Sidebar ── */
 .panel-tab-bar {
   position: absolute; bottom: var(--ctrl-h); z-index: 140;
@@ -428,10 +447,6 @@ body.window-decoration-off .resize-handles {
 .info-panel.open         { transform: translateY(0); }
 .info-panel.hidden       { display: none !important; }
 .info-panel.sidebar-open { left: var(--sidebar-w); }
-
-.panel-tabs .osd-checkbox {
-  margin-left: auto; padding: 4px 8px;
-}
 
 .panel-tabs .osd-btn {
   margin-left: 6px;
@@ -581,23 +596,6 @@ input[type=range] { width: 90px; height: 4px; cursor: pointer; accent-color: var
 .badge.gpu { background: rgba(62,207,142,0.1); color: #3ecf8e; border-color: rgba(62,207,142,0.25); }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text2); flex-shrink: 0; }
 .status-dot.live { background: var(--green); animation: pulse 2s infinite; }
-
-/* ── Kontextmenü ─────────────────────────────────────────────────────────── */
-.ctx-menu {
-  position: fixed; z-index: 99999;
-  background: var(--bg1); border: 0.5px solid var(--border2);
-  border-radius: 8px; padding: 6px 0; min-width: 220px;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.5);
-}
-.ctx-menu.hidden { display: none; }
-.ctx-item {
-  padding: 8px 16px; font-size: 13px; color: var(--text0);
-  cursor: pointer; transition: background 0.1s;
-  display: flex; align-items: center; gap: 8px;
-}
-.ctx-item:hover { background: var(--bg3); }
-.ctx-item.checked::after { content: "✓"; margin-left: auto; color: var(--acc); font-size: 12px; }
-.ctx-sep { height: 0.5px; background: var(--border2); margin: 4px 0; }
 
 /* ── MPV Warning ─────────────────────────────────────────────────────────── */
 .mpv-warning {
