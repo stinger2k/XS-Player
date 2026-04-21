@@ -936,7 +936,7 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (!state.ui.sidebar) {
       setUI("sidebar", true);
-      if (state.mode === "settings") renderSettingsMenu();
+      renderSettingsMenu();
     }
   }
 });
@@ -1139,7 +1139,7 @@ console.log("[BOOT] renderer startup");
         state.ui.info = !state.ui.info;
         setUI("info", state.ui.info);
         saveSession();
-        if (state.mode === "settings") renderSettingsMenu();
+        renderSettingsMenu();
         return;
       }
       // Panel öffnen falls zu
@@ -1148,7 +1148,7 @@ console.log("[BOOT] renderer startup");
         state.ui.info = true;
         setUI("info", true);
         saveSession();
-        if (state.mode === "settings") renderSettingsMenu();
+        renderSettingsMenu();
       }
       // Tab wechseln + merken
       state.activePanel = panel;
@@ -1163,7 +1163,7 @@ console.log("[BOOT] renderer startup");
     }
     setUI("info", state.ui.info);
     saveSession();
-    if (state.mode === "settings") renderSettingsMenu();
+    renderSettingsMenu();
   });
   $("btn-switch-profile").addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1652,11 +1652,50 @@ function showSettingsPanel() {
   renderSettingsMenu();
 }
 
+// Aktualisiert nur die Checkbox-States (checked/unchecked) ohne HTML neu zu rendern
+function updateSettingsCheckboxStates() {
+  const settingsPanel = $("settings-panel");
+  if (!settingsPanel) return;
+  
+  // Aktualisiere nur die checked states der bereits existierenden Checkboxes
+  settingsPanel.querySelectorAll(".settings-checkbox input[type='checkbox']").forEach(input => {
+    const label = input.closest(".settings-checkbox");
+    const settingId = label.dataset.settingId;
+    const settingItem = SETTINGS_MENU.find(s => s.id === settingId);
+    
+    if (!settingItem) return;
+    
+    let shouldBeChecked = false;
+    if (settingItem.type === "checkbox") {
+      if (settingItem.stateKey === "sidebar") shouldBeChecked = state.ui.sidebarEnabled;
+      else if (settingItem.stateKey === "info") shouldBeChecked = state.ui.infoEnabled;
+      else if (settingItem.stateKey === "controls") shouldBeChecked = state.ui.controlsEnabled;
+      else if (settingItem.stateKey === "osd") shouldBeChecked = state.ui.osdEnabled;
+      else if (settingItem.stateKey === "resumeEnabled") shouldBeChecked = state.resumeEnabled;
+      else if (settingItem.stateKey === "windowDecoration") shouldBeChecked = state.windowDecoration;
+      else if (settingItem.stateKey === "showLogTabs") shouldBeChecked = state.showLogTabs;
+    } else if (settingItem.type === "font-checkbox") {
+      shouldBeChecked = Math.abs(state.fontScale - settingItem.scale) < 0.01;
+    } else if (settingItem.type === "icon-checkbox") {
+      shouldBeChecked = Math.abs(state.imageScale - settingItem.scale) < 0.01;
+    }
+    
+    input.checked = shouldBeChecked;
+  });
+}
+
 function renderSettingsMenu() {
   const settingsPanel = $("settings-panel");
   if (!settingsPanel) return;
   
-  // Generieren Sie HTML für alle Settings-Menüpunkte
+  // Wenn Checkboxes bereits existieren (Panel wurde schon mal gerendert), nur States updaten
+  const existingCheckboxes = settingsPanel.querySelectorAll(".settings-checkbox input[type='checkbox']");
+  if (existingCheckboxes.length > 0) {
+    updateSettingsCheckboxStates();
+    return;
+  }
+  
+  // Ansonsten: Vollständig rendern (HTML + Listener)
   const menuHTML = SETTINGS_MENU.map(item => {
     if (item.type === "separator") {
       return '<div style="height:1px;background:var(--bg2);margin:6px 0"></div>';
