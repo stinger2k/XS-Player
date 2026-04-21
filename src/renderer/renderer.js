@@ -958,11 +958,7 @@ function sendBounds() {
     sidebarW = match ? parseFloat(match[1]) : 312;
   }
   
-  const osdH     = state.ui.osd ? 40  : 0;
-  // Bounds basieren auf enabled Status, nicht visible Status
-  // So reserviert deaktivierte Controls noch Platz
-  const ctrlH    = state.ui.controlsEnabled ? 52  : 0;
-  const tabH     = state.ui.controlsEnabled ? 34  : 0;
+  const osdH = state.ui.osd ? 40 : 0;
   
   // Lese tatsächliche Info-Panel-Höhe aus CSS-Variable (nicht hardcodiert!)
   let infoH = 0;
@@ -972,13 +968,18 @@ function sendBounds() {
     infoH = match ? parseFloat(match[1]) : 238;
   }
   
-  const bottomH  = ctrlH + tabH + infoH;
+  // Bounds basieren auf enabled Status, nicht visible Status
+  // ABER: Wenn Info-Panel aktiv, reservieren Controls IMMER Platz (wegen Tab-Leiste)
+  const ctrlH = (state.ui.controlsEnabled || state.ui.info) ? 52 : 0;
+  const tabH = (state.ui.controlsEnabled || state.ui.info) ? 34 : 0;
+  
+  const bottomH = ctrlH + tabH + infoH;
   const x = sidebarW;
   // Im Vollbild kein extra Pad nötig (keine Titelleiste), sonst 5%
   const isFS = !!document.fullscreenElement;
   const topPad = isFS ? 0 : Math.round(window.innerHeight * 0.00);
   const y = osdH + topPad;
-  const w = Math.max(window.innerWidth  - x, 10);
+  const w = Math.max(window.innerWidth - x, 10);
   const h = Math.max(window.innerHeight - y - bottomH, 10);
   api.setBounds({ x, y, width: w, height: h });
 }
