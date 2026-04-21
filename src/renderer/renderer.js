@@ -958,9 +958,11 @@ function sendBounds() {
     sidebarW = match ? parseFloat(match[1]) : 312;
   }
   
-  const osdH     = state.ui.osd      ? 40  : 0;
-  const ctrlH    = state.ui.controls ? 52  : 0;
-  const tabH     = state.ui.controls ? 34  : 0;
+  const osdH     = state.ui.osd ? 40  : 0;
+  // Bounds basieren auf enabled Status, nicht visible Status
+  // So reserviert deaktivierte Controls noch Platz
+  const ctrlH    = state.ui.controlsEnabled ? 52  : 0;
+  const tabH     = state.ui.controlsEnabled ? 34  : 0;
   
   // Lese tatsächliche Info-Panel-Höhe aus CSS-Variable (nicht hardcodiert!)
   let infoH = 0;
@@ -1241,6 +1243,9 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     setUI("info", state.ui.infoEnabled && state.ui.info);
     setUI("controls", state.ui.controlsEnabled && state.ui.controls);
     setUI("osd", state.ui.osdEnabled && state.ui.osd);
+    
+    // Passe Sidebar-Breite an wenn Tabs nicht passen
+    setTimeout(adjustSidebarForTabs, 100);
 
     initEPGStore().catch(err => console.warn("[EPG-STORE] init failed", err));
 
@@ -1564,6 +1569,28 @@ function updateSettingsButtonStates() {
   });
 }
 
+function adjustSidebarForTabs() {
+  const sidebar = $("sidebar");
+  const navPills = $("sidebar") ? $("sidebar").querySelector(".nav-pills") : null;
+  if (!sidebar || !navPills) return;
+  
+  // Prüfe ob Nav-Pills overflowed (Tabs wrappen auf neue Zeile)
+  const headerHeight = navPills.offsetHeight;
+  const navPillsHeight = navPills.scrollHeight;
+  
+  // Falls Nav-Pills wrappen (mehrere Zeilen), verbreitere die Sidebar
+  if (navPillsHeight > headerHeight * 1.2) {
+    const currentWidth = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sidebar-w").trim());
+    const newWidth = Math.min(currentWidth + 50, 600); // Max 600px
+    
+    if (newWidth > currentWidth) {
+      document.documentElement.style.setProperty("--sidebar-w", newWidth + "px");
+      debouncedSaveSession();
+      sendBounds();
+    }
+  }
+}
+
 function applyFontScale(scale) {
   state.fontScale = scale;
   document.documentElement.style.setProperty("--font-scale", scale);
@@ -1719,6 +1746,8 @@ function renderSettingsMenu() {
       } else if (settingItem.type === "font-checkbox") {
         // Schriftgröße ändern
         applyFontScale(settingItem.scale);
+        // Sidebar neu berechnen falls Tabs nicht mehr passen
+        setTimeout(adjustSidebarForTabs, 50);
         renderSettingsMenu();
       } else if (settingItem.type === "icon-checkbox") {
         // Icon-Größe ändern
