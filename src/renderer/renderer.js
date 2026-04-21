@@ -1128,14 +1128,18 @@ console.log("[BOOT] renderer startup");
 
   // Tab-Leiste: Klick öffnet/schließt Info-Panel
   $("panel-tab-bar").addEventListener("click", (e) => {
+    console.log("[PANEL-TAB-BAR] Click event fired");
     if (e.target.closest("#btn-switch-profile") || e.target.closest(".osd-checkbox") || e.target.closest("#btn-epg-refresh")) {
+      console.log("[PANEL-TAB-BAR] Ignored click (special button)");
       return;  // Ignoriere diese Buttons
     }
     const ptab = e.target.closest(".ptab");
     if (ptab) {
       const panel = ptab.dataset.panel;
+      console.log("[PANEL-TAB-BAR] Tab clicked:", panel, "active:", ptab.classList.contains("active"), "info:", state.ui.info);
       // Klick auf bereits aktiven Tab → Panel zuklappen/aufklappen (toggle)
       if (ptab.classList.contains("active") && state.ui.info) {
+        console.log("[PANEL-TAB-BAR] Toggle panel closed");
         state.ui.info = !state.ui.info;
         setUI("info", state.ui.info);
         saveSession();
@@ -1144,6 +1148,7 @@ console.log("[BOOT] renderer startup");
       }
       // Panel öffnen falls zu
       if (!state.ui.info) {
+        console.log("[PANEL-TAB-BAR] Open panel");
         state.ui.infoEnabled = true;  // Aktiviere auch die checkbox
         state.ui.info = true;
         setUI("info", true);
@@ -1151,11 +1156,13 @@ console.log("[BOOT] renderer startup");
         renderSettingsMenu();
       }
       // Tab wechseln + merken
+      console.log("[PANEL-TAB-BAR] Switch panel to:", panel);
       state.activePanel = panel;
       switchPanel(panel);
       return;
     }
     // Klick auf Toggle-Icon oder leere Fläche → auf/zuklappen
+    console.log("[PANEL-TAB-BAR] Toggle icon/empty area clicked");
     state.ui.info = !state.ui.info;
     // Wenn Panel aufgeklappt wird, auch die checkbox aktivieren
     if (state.ui.info) {
@@ -1660,6 +1667,8 @@ function updateSettingsCheckboxStates() {
   const settingsPanel = $("settings-panel");
   if (!settingsPanel) return;
   
+  console.log("[updateSettingsCheckboxStates] Updating checkbox states");
+  
   // Aktualisiere nur die checked states der bereits existierenden Checkboxes
   settingsPanel.querySelectorAll(".settings-checkbox input[type='checkbox']").forEach(input => {
     const label = input.closest(".settings-checkbox");
@@ -1683,7 +1692,11 @@ function updateSettingsCheckboxStates() {
       shouldBeChecked = Math.abs(state.imageScale - settingItem.scale) < 0.01;
     }
     
+    const oldState = input.checked;
     input.checked = shouldBeChecked;
+    if (settingId === "info" || settingId === "sidebar") {
+      console.log(`[updateSettingsCheckboxStates] ${settingId}: ${oldState} → ${shouldBeChecked}`);
+    }
   });
 }
 
