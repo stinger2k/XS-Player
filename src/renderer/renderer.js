@@ -1170,23 +1170,14 @@ console.log("[BOOT] renderer startup");
       return;
     }
     // Klick auf Toggle-Icon oder leere Fläche → auf/zuklappen
-    // Nur wenn Info-Panel enabled ist (checkbox gechecked), darf das Toggle-Icon funktionieren
-    console.log("[PANEL-TAB-BAR] Toggle icon/empty area clicked, infoEnabled:", state.ui.infoEnabled);
+    // Toggle funktioniert immer, unabhängig von infoEnabled
+    console.log("[PANEL-TAB-BAR] Toggle icon/empty area clicked");
     
-    if (state.ui.infoEnabled) {
-      state.ui.info = !state.ui.info;
-      console.log(`[PANEL-TAB-BAR] Toggle: info=${state.ui.info}`);
-      // Wenn Panel geschlossen wird (info→false), auch infoEnabled=false setzen (Sync)
-      if (!state.ui.info) {
-        state.ui.infoEnabled = false;
-        console.log("[PANEL-TAB-BAR] Closing: also set infoEnabled=false for sync");
-      }
-      setUI("info", state.ui.info);
-      saveSession();
-      renderSettingsMenu();
-    } else {
-      console.log("[PANEL-TAB-BAR] Toggle blocked: infoEnabled is false");
-    }
+    state.ui.info = !state.ui.info;
+    console.log(`[PANEL-TAB-BAR] Toggle: info=${state.ui.info}`);
+    setUI("info", state.ui.info);
+    saveSession();
+    renderSettingsMenu();
   });
   $("btn-switch-profile").addEventListener("click", (e) => {
     e.stopPropagation();
