@@ -895,16 +895,17 @@ if (mpvClickCatcher) {
     console.log("[UI] Rechtsklick: toggle Sidebar/Controls");
     e.preventDefault();
     e.stopPropagation();
-    // Rechtsklick togglet Sidebar UND Controls ZUSAMMEN (synchron)
-    // Beide bekommen den gleichen neuen Status
+    // Rechtsklick togglet Sidebar und Controls UNABHÄNGIG (jedes mit eigenem State)
     
-    // Toggle basierend auf Sidebar-Status
-    const nextVisible = !state.ui.sidebar;
-    console.log("[UI] Rechtsklick toggle: sidebar", state.ui.sidebar, "→", nextVisible);
-    console.log("[UI] Rechtsklick toggle: controls", state.ui.controls, "→", nextVisible);
+    // Toggle Sidebar
+    const sidebarNextVisible = !state.ui.sidebar;
+    console.log("[UI] Rechtsklick toggle: sidebar", state.ui.sidebar, "→", sidebarNextVisible);
+    setUI("sidebar", sidebarNextVisible);
     
-    setUI("sidebar", nextVisible);
-    setUI("controls", nextVisible);
+    // Toggle Controls (UNABHÄNGIG von Sidebar!)
+    const controlsNextVisible = !state.ui.controls;
+    console.log("[UI] Rechtsklick toggle: controls", state.ui.controls, "→", controlsNextVisible);
+    setUI("controls", controlsNextVisible);
   });
   mpvClickCatcher.addEventListener("contextmenu", e => {
     e.preventDefault();
