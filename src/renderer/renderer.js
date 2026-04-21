@@ -1255,6 +1255,9 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     setUI("controls", state.ui.controlsEnabled && state.ui.controls);
     setUI("osd", state.ui.osdEnabled && state.ui.osd);
     
+    // Checkboxen basierend auf geladenem Zustand aktualisieren
+    renderSettingsMenu();
+    
     // Passe Sidebar-Breite an wenn Tabs nicht passen
     setTimeout(adjustSidebarForTabs, 100);
 

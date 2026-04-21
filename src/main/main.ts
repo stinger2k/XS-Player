@@ -483,7 +483,7 @@ class MpvManager {
           if (this.win && !this.win.isDestroyed()) {
             this.win.setBounds(bounds);
           }
-        }, 50);
+        }, 100);
       }
     }
   }
