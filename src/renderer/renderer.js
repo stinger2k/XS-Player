@@ -833,8 +833,16 @@ function setUI(key, visible) {
     $("sidebar").classList.toggle("hidden", !visible);
     setSidebarOpen(visible);
   } else if (key === "controls") {
-    $("controls-bar").classList.toggle("hidden", !visible);
-    $("panel-tab-bar").classList.toggle("hidden", !visible);
+    console.log(`[setUI] controls: visible=${visible}, adding hidden=${!visible}`);
+    const controlsBar = $("controls-bar");
+    const panelTabBar = $("panel-tab-bar");
+    console.log(`[setUI] BEFORE: controls-bar.hidden=${controlsBar.classList.contains("hidden")}, panel-tab-bar.hidden=${panelTabBar.classList.contains("hidden")}`);
+    
+    controlsBar.classList.toggle("hidden", !visible);
+    panelTabBar.classList.toggle("hidden", !visible);
+    
+    console.log(`[setUI] AFTER: controls-bar.hidden=${controlsBar.classList.contains("hidden")}, panel-tab-bar.hidden=${panelTabBar.classList.contains("hidden")}`);
+    
     if (!visible) {
       // Info-State merken bevor es geschlossen wird
       state._lastInfoOpen = state.ui.info;
@@ -1600,6 +1608,7 @@ function showSettingsPanel() {
 function renderSettingsMenu() {
   const settingsPanel = $("settings-panel");
   if (!settingsPanel) return;
+  console.log(`[renderSettingsMenu] START - state.ui.controls=${state.ui.controls}`);
   
   // Generieren Sie HTML für alle Settings-Menüpunkte
   const menuHTML = SETTINGS_MENU.map(item => {
@@ -1649,6 +1658,7 @@ function renderSettingsMenu() {
       const label = input.closest(".settings-checkbox");
       const settingId = label.dataset.settingId;
       const settingItem = SETTINGS_MENU.find(s => s.id === settingId);
+      console.log(`[CHECKBOX-CHANGE] Event fired for ${settingId}, input.checked=${input.checked}`);
       if (!settingItem) return;
       
       if (settingItem.type === "checkbox") {
@@ -1693,6 +1703,7 @@ function renderSettingsMenu() {
       }
     });
   });
+  console.log(`[renderSettingsMenu] END - state.ui.controls=${state.ui.controls}`);
 }
 
 // Settings-Panel wird durch renderSettingsMenu() gefüllt (keine alten Checkboxes mehr)
