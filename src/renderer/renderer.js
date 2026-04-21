@@ -1234,12 +1234,13 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     // ZUERST Session laden um state.ui korrekt zu füllen
     const session = loadSession();
     
-    // Dann UI-Einstellungen anwenden basierend auf geladenem Session-State
-    // (oder defaults falls keine Session)
-    setUI("sidebar", state.ui.sidebar);
-    setUI("info", state.ui.info);
-    setUI("controls", state.ui.controls);
-    setUI("osd", state.ui.osd);
+    // UI-Einstellungen anwenden basierend auf geladenem Session-State
+    // Beachte: Wenn enabled=false, dann Element verstecken (ignoriere visible Wert)
+    // Wenn enabled=true, dann basierend auf visible anzeigen/verstecken
+    setUI("sidebar", state.ui.sidebarEnabled && state.ui.sidebar);
+    setUI("info", state.ui.infoEnabled && state.ui.info);
+    setUI("controls", state.ui.controlsEnabled && state.ui.controls);
+    setUI("osd", state.ui.osdEnabled && state.ui.osd);
 
     initEPGStore().catch(err => console.warn("[EPG-STORE] init failed", err));
 
