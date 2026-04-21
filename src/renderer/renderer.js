@@ -1621,7 +1621,10 @@ function renderSettingsMenu() {
     if (item.type === "checkbox") {
       if (item.stateKey === "sidebar") isActive = state.ui.sidebar;
       else if (item.stateKey === "info") isActive = state.ui.info;
-      else if (item.stateKey === "controls") isActive = state.ui.controls;
+      else if (item.stateKey === "controls") {
+        isActive = state.ui.controls;
+        console.log(`[renderSettingsMenu] controls isActive=${isActive}, state.ui.controls=${state.ui.controls}`);
+      }
       else if (item.stateKey === "osd") isActive = state.ui.osd;
       else if (item.stateKey === "resumeEnabled") isActive = state.resumeEnabled;
       else if (item.stateKey === "windowDecoration") isActive = state.windowDecoration;
@@ -1638,6 +1641,9 @@ function renderSettingsMenu() {
       if (item.id === "sidebar" && !isActive) {
         label += ` <span style="color: #e05252; font-weight: bold;">[Alt+F5]</span>`;
       }
+      if (item.id === "controls") {
+        console.log(`[renderSettingsMenu] HTML generation controls: isActive=${isActive}, will render checked=${isActive ? "yes" : "no"}`);
+      }
       return `<label class="settings-checkbox" data-setting-id="${item.id}">
         <input type="checkbox" ${isActive ? "checked" : ""} />
         <span>${label}</span>
@@ -1652,8 +1658,19 @@ function renderSettingsMenu() {
     </div>
   `;
   
-  // Event-Handler für Checkboxes - direkter Input-Click Handler
+  // Debug: Nach dem innerHTML-Set, zeige die rendered Checkboxes
   settingsPanel.querySelectorAll(".settings-checkbox input[type='checkbox']").forEach(input => {
+    const label = input.closest(".settings-checkbox");
+    const settingId = label.dataset.settingId;
+    if (settingId === "controls" || settingId === "sidebar") {
+      console.log(`[renderSettingsMenu] RENDERED: ${settingId} input.checked=${input.checked}`);
+    }
+  });
+  
+  // Event-Handler für Checkboxes - direkter Input-Click Handler
+  const checkboxElements = settingsPanel.querySelectorAll(".settings-checkbox input[type='checkbox']");
+  console.log(`[renderSettingsMenu] Attaching listeners to ${checkboxElements.length} checkboxes`);
+  checkboxElements.forEach(input => {
     input.addEventListener("change", () => {
       const label = input.closest(".settings-checkbox");
       const settingId = label.dataset.settingId;
@@ -1704,6 +1721,16 @@ function renderSettingsMenu() {
     });
   });
   console.log(`[renderSettingsMenu] END - state.ui.controls=${state.ui.controls}`);
+  
+  // Debug: Zeige die aktuellen Checkbox-Zustände NACH dem Rendern
+  const checkboxes = settingsPanel.querySelectorAll(".settings-checkbox");
+  checkboxes.forEach(label => {
+    const input = label.querySelector("input[type='checkbox']");
+    const settingId = label.dataset.settingId;
+    if (input && (settingId === "controls" || settingId === "sidebar")) {
+      console.log(`[renderSettingsMenu] AFTER: ${settingId} input.checked=${input.checked}, state.ui.${settingId === "controls" ? "controls" : "sidebar"}=${settingId === "controls" ? state.ui.controls : state.ui.sidebar}`);
+    }
+  });
 }
 
 // Settings-Panel wird durch renderSettingsMenu() gefüllt (keine alten Checkboxes mehr)
