@@ -1809,8 +1809,8 @@ function renderSettingsMenu() {
         
         if (settingItem.stateKey === "sidebar") {
           state.ui.sidebarEnabled = isNowChecked;
-          state.ui.sidebar = isNowChecked;  // Zeige an wenn gehakt, verstecke wenn nicht gehakt
-          setUI("sidebar", isNowChecked);
+          // Sidebar bleibt offen/zu wie es ist - nur enabled-Status ändert sich
+          // (setUI wird NICHT aufgerufen - Sidebar-Sichtbarkeit nicht verändern)
         } else if (settingItem.stateKey === "info") {
           // Checkbox controls both enabled and visible: checked = enable+open, unchecked = disable+close
           console.log(`[SETTINGS-INFO] Checkbox changed: isNowChecked=${isNowChecked}`);
