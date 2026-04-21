@@ -860,17 +860,22 @@ function setUI(key, visible) {
     $("osd-top").classList.toggle("hidden", !visible);
     setTimeout(sendBounds, 3);
   } else if (key === "info") {
+    console.log(`[setUI-info] Setting info panel to visible=${visible}`);
     const panel = $("info-panel");
     if (visible) {
+      console.log(`[setUI-info] Opening info panel`);
       panel.classList.remove("hidden", "open");
       requestAnimationFrame(() => panel.classList.add("open"));
       // Letzte aktive Tab-Ansicht wiederherstellen
       if (typeof switchPanel === "function") switchPanel(state.activePanel);
       // Bounds nach CSS-Transition (0.08s = 80ms)
+      console.log(`[setUI-info] Scheduling sendBounds after 100ms`);
       setTimeout(sendBounds, 100);
     } else {
+      console.log(`[setUI-info] Closing info panel`);
       panel.classList.remove("open");
       setTimeout(() => {
+        console.log(`[setUI-info] Adding hidden class after 120ms`);
         panel.classList.add("hidden");
         sendBounds();
       }, 120);
@@ -1789,9 +1794,12 @@ function renderSettingsMenu() {
           setUI("sidebar", isNowChecked);
         } else if (settingItem.stateKey === "info") {
           // Checkbox controls both enabled and visible: checked = enable+open, unchecked = disable+close
+          console.log(`[SETTINGS-INFO] Checkbox changed: isNowChecked=${isNowChecked}`);
           state.ui.infoEnabled = isNowChecked;
           state.ui.info = isNowChecked;
+          console.log(`[SETTINGS-INFO] State updated: infoEnabled=${state.ui.infoEnabled}, info=${state.ui.info}`);
           setUI("info", isNowChecked);
+          console.log(`[SETTINGS-INFO] setUI called with ${isNowChecked}`);
         } else if (settingItem.stateKey === "controls") {
           state.ui.controlsEnabled = isNowChecked;
           state.ui.controls = isNowChecked;  // Zeige an wenn gehakt, verstecke wenn nicht gehakt
@@ -1810,9 +1818,9 @@ function renderSettingsMenu() {
           updateLogTabsVisibility();
         }
         saveSession();
-        console.log(`[SETTINGS] After saveSession - state.ui.controls=${state.ui.controls}`);
+        console.log(`[SETTINGS] After saveSession - state.ui.info=${state.ui.info}, state.ui.infoEnabled=${state.ui.infoEnabled}`);
         renderSettingsMenu();
-        console.log(`[SETTINGS] After renderSettingsMenu - state.ui.controls=${state.ui.controls}`);
+        console.log(`[SETTINGS] After renderSettingsMenu - state.ui.info=${state.ui.info}`);
       } else if (settingItem.type === "font-checkbox") {
         // Schriftgröße ändern
         applyFontScale(settingItem.scale);
