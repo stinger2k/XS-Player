@@ -1388,8 +1388,11 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
           }
 
           if (resumed) {
-            setUI("info", true);
+            setUI("info", state.ui.info);  // Use current state, not always true!
             if (state.activePanel) switchPanel(state.activePanel);
+          } else {
+            // Wenn nicht resumed, trotzdem UI-State aktualisieren (für Konsistenz-Check)
+            setUI("info", state.ui.info);
           }
         } catch (err) {
           console.error("[LOGIN] resume failed", err);
