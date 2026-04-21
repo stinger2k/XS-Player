@@ -309,8 +309,13 @@ const state = {
   selCat: null, selCatPerMode: { live: null, vod: null, series: null, radio: null }, selCh: null, playing: false, paused: false,
   profiles: [], activeProfile: null,
   editingProfileId: null, formMode: "connect",
-  // UI visibility
-  ui: { sidebar: false, info: false, controls: false, osd: true },
+  // UI visibility + enabled status (checkbox)
+  ui: {
+    sidebar: false, sidebarEnabled: true,         // visible, checkbox status
+    info: false, infoEnabled: true,               // visible, checkbox status
+    controls: false, controlsEnabled: true,       // visible, checkbox status
+    osd: true, osdEnabled: true,                  // visible, checkbox status
+  },
   showLogTabs: true,
   windowDecoration: true,
   windowBounds: null,
@@ -491,8 +496,17 @@ function loadSession() {
     const raw = localStorage.getItem(key);
     if (raw) {
       const data = JSON.parse(raw);
-      // UI-Einstellungen laden
-      state.ui = data.ui || { sidebar: false, info: false, controls: false, osd: true };
+      // UI-Einstellungen laden (mit Defaults für enabled Flags)
+      state.ui = {
+        sidebar: data.ui?.sidebar ?? false,
+        sidebarEnabled: data.ui?.sidebarEnabled ?? true,
+        info: data.ui?.info ?? false,
+        infoEnabled: data.ui?.infoEnabled ?? true,
+        controls: data.ui?.controls ?? false,
+        controlsEnabled: data.ui?.controlsEnabled ?? true,
+        osd: data.ui?.osd ?? true,
+        osdEnabled: data.ui?.osdEnabled ?? true,
+      };
       state.resumeEnabled = data.resumeEnabled !== false;
       state.selCatPerMode = data.selCatPerMode || { live: null, vod: null, series: null, radio: null };
       state.volume = Number.isFinite(data.volume) ? data.volume : state.volume;
@@ -892,20 +906,21 @@ if (mpvClickCatcher) {
   mpvClickCatcher.addEventListener("dblclick", toggleFullscreen);
   mpvClickCatcher.addEventListener("pointerdown", e => {
     if (e.button !== 2) return;
-    console.log("[UI] Rechtsklick: toggle Sidebar/Controls");
     e.preventDefault();
     e.stopPropagation();
-    // Rechtsklick togglet Sidebar und Controls UNABHÄNGIG (jedes mit eigenem State)
+    // Rechtsklick togglet UI-Elemente NUR wenn enabled (Checkbox gehakt)
     
-    // Toggle Sidebar
-    const sidebarNextVisible = !state.ui.sidebar;
-    console.log("[UI] Rechtsklick toggle: sidebar", state.ui.sidebar, "→", sidebarNextVisible);
-    setUI("sidebar", sidebarNextVisible);
+    // Toggle Sidebar nur wenn enabled
+    if (state.ui.sidebarEnabled) {
+      const sidebarNextVisible = !state.ui.sidebar;
+      setUI("sidebar", sidebarNextVisible);
+    }
     
-    // Toggle Controls (UNABHÄNGIG von Sidebar!)
-    const controlsNextVisible = !state.ui.controls;
-    console.log("[UI] Rechtsklick toggle: controls", state.ui.controls, "→", controlsNextVisible);
-    setUI("controls", controlsNextVisible);
+    // Toggle Controls nur wenn enabled
+    if (state.ui.controlsEnabled) {
+      const controlsNextVisible = !state.ui.controls;
+      setUI("controls", controlsNextVisible);
+    }
   });
   mpvClickCatcher.addEventListener("contextmenu", e => {
     e.preventDefault();
@@ -1601,7 +1616,6 @@ function showSettingsPanel() {
 function renderSettingsMenu() {
   const settingsPanel = $("settings-panel");
   if (!settingsPanel) return;
-  console.log(`[renderSettingsMenu] START - state.ui.controls=${state.ui.controls}`);
   
   // Generieren Sie HTML für alle Settings-Menüpunkte
   const menuHTML = SETTINGS_MENU.map(item => {
@@ -1612,13 +1626,10 @@ function renderSettingsMenu() {
     // Bestimmen Sie, ob der Menüpunkt aktiv ist
     let isActive = false;
     if (item.type === "checkbox") {
-      if (item.stateKey === "sidebar") isActive = state.ui.sidebar;
-      else if (item.stateKey === "info") isActive = state.ui.info;
-      else if (item.stateKey === "controls") {
-        isActive = state.ui.controls;
-        console.log(`[renderSettingsMenu] controls isActive=${isActive}, state.ui.controls=${state.ui.controls}`);
-      }
-      else if (item.stateKey === "osd") isActive = state.ui.osd;
+      if (item.stateKey === "sidebar") isActive = state.ui.sidebarEnabled;
+      else if (item.stateKey === "info") isActive = state.ui.infoEnabled;
+      else if (item.stateKey === "controls") isActive = state.ui.controlsEnabled;
+      else if (item.stateKey === "osd") isActive = state.ui.osdEnabled;
       else if (item.stateKey === "resumeEnabled") isActive = state.resumeEnabled;
       else if (item.stateKey === "windowDecoration") isActive = state.windowDecoration;
       else if (item.stateKey === "showLogTabs") isActive = state.showLogTabs;
@@ -1669,31 +1680,27 @@ function renderSettingsMenu() {
       const settingId = label.dataset.settingId;
       const settingItem = SETTINGS_MENU.find(s => s.id === settingId);
       
-      if (settingItem?.stateKey === "controls") {
-        const oldState = state.ui.controls;
-        console.log(`[CHECKBOX-CONTROLS-SYNC] BEFORE: input.checked=${input.checked}, state.ui.controls=${oldState}`);
-      }
-      
-      console.log(`[CHECKBOX-CHANGE] Event fired for ${settingId}, input.checked=${input.checked}`);
       if (!settingItem) return;
       
       if (settingItem.type === "checkbox") {
         // Die Checkbox wurde gerade geclickt - lese den NEUEN Zustand vom Element
         const isNowChecked = input.checked;
-        console.log(`[SETTINGS] Checkbox change: ${settingItem.stateKey} → input.checked=${isNowChecked}`);
         
         if (settingItem.stateKey === "sidebar") {
-          state.ui.sidebar = isNowChecked;
+          state.ui.sidebarEnabled = isNowChecked;
+          state.ui.sidebar = isNowChecked;  // Zeige an wenn gehakt, verstecke wenn nicht gehakt
           setUI("sidebar", isNowChecked);
         } else if (settingItem.stateKey === "info") {
-          state.ui.info = isNowChecked;
+          state.ui.infoEnabled = isNowChecked;
+          state.ui.info = isNowChecked;  // Zeige an wenn gehakt, verstecke wenn nicht gehakt
           setUI("info", isNowChecked);
         } else if (settingItem.stateKey === "controls") {
-          console.log(`[SETTINGS] Controls: setting state.ui.controls=${isNowChecked}`);
-          state.ui.controls = isNowChecked;
+          state.ui.controlsEnabled = isNowChecked;
+          state.ui.controls = isNowChecked;  // Zeige an wenn gehakt, verstecke wenn nicht gehakt
           setUI("controls", isNowChecked);
         } else if (settingItem.stateKey === "osd") {
-          state.ui.osd = isNowChecked;
+          state.ui.osdEnabled = isNowChecked;
+          state.ui.osd = isNowChecked;  // Zeige an wenn gehakt, verstecke wenn nicht gehakt
           setUI("osd", isNowChecked);
         } else if (settingItem.stateKey === "resumeEnabled") {
           state.resumeEnabled = isNowChecked;
