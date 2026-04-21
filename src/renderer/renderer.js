@@ -921,6 +921,12 @@ if (mpvClickCatcher) {
       const controlsNextVisible = !state.ui.controls;
       setUI("controls", controlsNextVisible);
     }
+    
+    // Toggle Info-Panel nur wenn enabled
+    if (state.ui.infoEnabled) {
+      const infoNextVisible = !state.ui.info;
+      setUI("info", infoNextVisible);
+    }
   });
   mpvClickCatcher.addEventListener("contextmenu", e => {
     e.preventDefault();
