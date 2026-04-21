@@ -887,16 +887,17 @@ if (mpvClickCatcher) {
     console.log("[UI] Rechtsklick: toggle Sidebar/Controls");
     e.preventDefault();
     e.stopPropagation();
-    // Rechtsklick togglet beide unabhängig basierend auf tatsächlicher Sichtbarkeit (DOM-Klasse)
-    // (state ist nur die Einstellung, die visuell noch nicht angewendet sein kann)
-    const sidebarHidden = $("sidebar").classList.contains("hidden");
-    const controlsHidden = $("controls-bar").classList.contains("hidden");
+    // Rechtsklick togglet Sidebar und Controls UNABHÄNGIG basierend auf state.ui (nicht DOM)
+    // Das ist zuverlässiger als DOM-Klasse zu prüfen, weil diese asynchron ändern können
     
-    const sidebarNextVisible = sidebarHidden; // Wenn versteckt → zeige an
-    const controlsNextVisible = controlsHidden; // Wenn versteckt → zeige an
+    // Toggle Sidebar
+    const sidebarNextVisible = !state.ui.sidebar;
+    console.log("[UI] Rechtsklick toggle: sidebar", state.ui.sidebar, "→", sidebarNextVisible);
+    setUI("sidebar", sidebarNextVisible);
     
-    console.log("[UI] Rechtsklick toggle: sidebarHidden=", sidebarHidden, "→", sidebarNextVisible, "| controlsHidden=", controlsHidden, "→", controlsNextVisible);
-    setUI("sidebar",  sidebarNextVisible);
+    // Toggle Controls
+    const controlsNextVisible = !state.ui.controls;
+    console.log("[UI] Rechtsklick toggle: controls", state.ui.controls, "→", controlsNextVisible);
     setUI("controls", controlsNextVisible);
   });
   mpvClickCatcher.addEventListener("contextmenu", e => {
@@ -1651,31 +1652,36 @@ function renderSettingsMenu() {
       if (!settingItem) return;
       
       if (settingItem.type === "checkbox") {
-        // Lese den aktuellen input.checked Wert (nicht invertiert!)
-        const newValue = input.checked;
+        // Die Checkbox wurde gerade geclickt - lese den NEUEN Zustand vom Element
+        const isNowChecked = input.checked;
+        console.log(`[SETTINGS] Checkbox change: ${settingItem.stateKey} → input.checked=${isNowChecked}`);
+        
         if (settingItem.stateKey === "sidebar") {
-          state.ui.sidebar = newValue;
-          setUI("sidebar", newValue);
+          state.ui.sidebar = isNowChecked;
+          setUI("sidebar", isNowChecked);
         } else if (settingItem.stateKey === "info") {
-          state.ui.info = newValue;
-          setUI("info", newValue);
+          state.ui.info = isNowChecked;
+          setUI("info", isNowChecked);
         } else if (settingItem.stateKey === "controls") {
-          state.ui.controls = newValue;
-          setUI("controls", newValue);
+          console.log(`[SETTINGS] Controls: setting state.ui.controls=${isNowChecked}`);
+          state.ui.controls = isNowChecked;
+          setUI("controls", isNowChecked);
         } else if (settingItem.stateKey === "osd") {
-          state.ui.osd = newValue;
-          setUI("osd", newValue);
+          state.ui.osd = isNowChecked;
+          setUI("osd", isNowChecked);
         } else if (settingItem.stateKey === "resumeEnabled") {
-          state.resumeEnabled = newValue;
+          state.resumeEnabled = isNowChecked;
         } else if (settingItem.stateKey === "windowDecoration") {
-          state.windowDecoration = newValue;
+          state.windowDecoration = isNowChecked;
           updateWindowDecorationDragState();
         } else if (settingItem.stateKey === "showLogTabs") {
-          state.showLogTabs = newValue;
+          state.showLogTabs = isNowChecked;
           updateLogTabsVisibility();
         }
         saveSession();
+        console.log(`[SETTINGS] After saveSession - state.ui.controls=${state.ui.controls}`);
         renderSettingsMenu();
+        console.log(`[SETTINGS] After renderSettingsMenu - state.ui.controls=${state.ui.controls}`);
       } else if (settingItem.type === "font-checkbox") {
         // Schriftgröße ändern
         applyFontScale(settingItem.scale);
