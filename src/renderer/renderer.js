@@ -1683,7 +1683,7 @@ function updateSettingsCheckboxStates() {
     let shouldBeChecked = false;
     if (settingItem.type === "checkbox") {
       if (settingItem.stateKey === "sidebar") shouldBeChecked = state.ui.sidebarEnabled;
-      else if (settingItem.stateKey === "info") shouldBeChecked = state.ui.info;
+      else if (settingItem.stateKey === "info") shouldBeChecked = state.ui.infoEnabled;
       else if (settingItem.stateKey === "controls") shouldBeChecked = state.ui.controlsEnabled;
       else if (settingItem.stateKey === "osd") shouldBeChecked = state.ui.osdEnabled;
       else if (settingItem.stateKey === "resumeEnabled") shouldBeChecked = state.resumeEnabled;
@@ -1724,7 +1724,7 @@ function renderSettingsMenu() {
     let isActive = false;
     if (item.type === "checkbox") {
       if (item.stateKey === "sidebar") isActive = state.ui.sidebarEnabled;
-      else if (item.stateKey === "info") isActive = state.ui.info;
+      else if (item.stateKey === "info") isActive = state.ui.infoEnabled;
       else if (item.stateKey === "controls") isActive = state.ui.controlsEnabled;
       else if (item.stateKey === "osd") isActive = state.ui.osdEnabled;
       else if (item.stateKey === "resumeEnabled") isActive = state.resumeEnabled;
@@ -1788,9 +1788,14 @@ function renderSettingsMenu() {
           state.ui.sidebar = isNowChecked;  // Zeige an wenn gehakt, verstecke wenn nicht gehakt
           setUI("sidebar", isNowChecked);
         } else if (settingItem.stateKey === "info") {
+          // Info-Checkbox controls enabling, not visibility
           state.ui.infoEnabled = isNowChecked;
-          state.ui.info = isNowChecked;  // Zeige an wenn gehakt, verstecke wenn nicht gehakt
-          setUI("info", isNowChecked);
+          // If unchecking and panel is open, close it
+          if (!isNowChecked && state.ui.info) {
+            state.ui.info = false;
+            setUI("info", false);
+          }
+          // If checking and panel is closed, keep it closed (user must open manually)
         } else if (settingItem.stateKey === "controls") {
           state.ui.controlsEnabled = isNowChecked;
           state.ui.controls = isNowChecked;  // Zeige an wenn gehakt, verstecke wenn nicht gehakt
