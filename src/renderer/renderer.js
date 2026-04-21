@@ -847,26 +847,14 @@ function setUI(key, visible) {
     $("sidebar").classList.toggle("hidden", !visible);
     setSidebarOpen(visible);
   } else if (key === "controls") {
-    console.log(`[setUI] controls: visible=${visible}, adding hidden=${!visible}`);
+    // Togglet nur Controls und Tab-Bar, NICHT das Info-Panel!
+    // Info-Panel wird nur durch seine eigene Checkbox kontrolliert
     const controlsBar = $("controls-bar");
     const panelTabBar = $("panel-tab-bar");
-    console.log(`[setUI] BEFORE: controls-bar.hidden=${controlsBar.classList.contains("hidden")}, panel-tab-bar.hidden=${panelTabBar.classList.contains("hidden")}`);
     
     controlsBar.classList.toggle("hidden", !visible);
     panelTabBar.classList.toggle("hidden", !visible);
     
-    console.log(`[setUI] AFTER: controls-bar.hidden=${controlsBar.classList.contains("hidden")}, panel-tab-bar.hidden=${panelTabBar.classList.contains("hidden")}`);
-    
-    if (!visible) {
-      // Info-State merken bevor es geschlossen wird
-      state._lastInfoOpen = state.ui.info;
-      if (state.ui.info) setUI("info", false);
-    } else {
-      // Info-Panel wiederherstellen wenn es vorher offen war
-      if (state._lastInfoOpen) {
-        setTimeout(() => setUI("info", true), 5);
-      }
-    }
     setTimeout(sendBounds, 3);
   } else if (key === "osd") {
     $("osd-top").classList.toggle("hidden", !visible);
