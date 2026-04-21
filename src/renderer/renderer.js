@@ -722,7 +722,7 @@ function initInfoPanelResize() {
     boundsUpdateTimer = setTimeout(() => {
       sendBounds();
       boundsUpdateTimer = null;
-    }, 50);
+    }, 5);
   };
 
   const onMouseUp = () => {
@@ -1503,17 +1503,6 @@ document.querySelectorAll("#login-screen input").forEach(i =>
 
 // ── Navigation ────────────────────────────────────────────────────────────────
 
-function updateSettingsCheckboxes() {
-  if ($("chk-sidebar")) $("chk-sidebar").checked = state.ui.sidebar;
-  if ($("chk-info")) $("chk-info").checked = state.ui.info;
-  if ($("chk-controls")) $("chk-controls").checked = state.ui.controls;
-  if ($("chk-osd")) $("chk-osd").checked = state.ui.osd;
-  if ($("chk-resume")) $("chk-resume").checked = state.resumeEnabled;
-  if ($("chk-log-tabs")) $("chk-log-tabs").checked = state.showLogTabs;
-  if ($("chk-window-decoration")) $("chk-window-decoration").checked = state.windowDecoration;
-  updateSettingsButtonStates();
-}
-
 function updateSettingsButtonStates() {
   // Update font scale buttons
   document.querySelectorAll("button[data-font-scale]").forEach(btn => {
@@ -1633,19 +1622,16 @@ function renderSettingsMenu() {
       if (!settingItem) return;
       
       if (settingItem.type === "checkbox") {
-        // Toggle den entsprechenden State
+        // Toggle den entsprechenden State - NUR State speichern, keine visuellen Änderungen sofort
+        // Visuelle Änderungen erfolgen nur bei echten Toggles (Rechtsklick, Alt+F5, alte Checkboxes)
         if (settingItem.stateKey === "sidebar") {
-          // Nur Einstellung speichern, nicht sofort Layout ändern (kommt beim nächsten Toggle)
           state.ui.sidebar = !state.ui.sidebar;
         } else if (settingItem.stateKey === "info") {
           state.ui.info = !state.ui.info;
-          setUI("info", state.ui.info);
         } else if (settingItem.stateKey === "controls") {
           state.ui.controls = !state.ui.controls;
-          setUI("controls", state.ui.controls);
         } else if (settingItem.stateKey === "osd") {
           state.ui.osd = !state.ui.osd;
-          setUI("osd", state.ui.osd);
         } else if (settingItem.stateKey === "resumeEnabled") {
           state.resumeEnabled = !state.resumeEnabled;
         } else if (settingItem.stateKey === "windowDecoration") {
@@ -1657,9 +1643,6 @@ function renderSettingsMenu() {
         }
         saveSession();
         renderSettingsMenu();
-        if (settingItem.stateKey === "sidebar" || settingItem.stateKey === "info" || settingItem.stateKey === "controls" || settingItem.stateKey === "osd") {
-          sendBounds();
-        }
       } else if (settingItem.type === "font-checkbox") {
         // Schriftgröße ändern
         applyFontScale(settingItem.scale);
@@ -1680,44 +1663,7 @@ function updateLogTabsVisibility() {
   });
 }
 
-// Attach checkbox listeners
-["chk-sidebar", "chk-info", "chk-controls", "chk-osd", "chk-resume", "chk-log-tabs", "chk-window-decoration"].forEach(id => {
-  const el = $(id);
-  if (el) {
-    el.addEventListener("change", async () => {
-      switch(id) {
-        case "chk-sidebar":
-          toggleUI("sidebar");
-          break;
-        case "chk-info":
-          toggleUI("info");
-          break;
-        case "chk-controls":
-          toggleUI("controls");
-          break;
-        case "chk-osd":
-          toggleUI("osd");
-          break;
-        case "chk-resume":
-          state.resumeEnabled = !state.resumeEnabled;
-          debouncedSaveSession();
-          break;
-        case "chk-log-tabs":
-          state.showLogTabs = !state.showLogTabs;
-          updateLogTabVisibility();
-          debouncedSaveSession();
-          break;
-        case "chk-window-decoration":
-          state.windowDecoration = !state.windowDecoration;
-          updateWindowDecorationDragState();
-          debouncedSaveSession();
-          api.setWindowDecoration(state.windowDecoration);
-          break;
-      }
-      updateSettingsCheckboxes();
-    });
-  }
-});
+// Settings-Panel wird durch renderSettingsMenu() gefüllt (keine alten Checkboxes mehr)
 
 document.querySelectorAll(".nav-pill").forEach(btn => {
   btn.addEventListener("click", async () => {

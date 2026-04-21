@@ -120,64 +120,8 @@
       <div class="channel-scroll" id="ch-list"></div>
     </div>
     
-    <!-- Settings Panel -->
-    <div id="settings-panel" class="settings-panel hidden">
-      <div class="settings-section">
-        <div class="settings-title">Anzeigeoptionen</div>
-        <label class="settings-checkbox">
-          <input type="checkbox" id="chk-sidebar" />
-          <span>Sidebar anzeigen</span>
-        </label>
-        <label class="settings-checkbox">
-          <input type="checkbox" id="chk-info" />
-          <span>Info-Panel anzeigen</span>
-        </label>
-        <label class="settings-checkbox">
-          <input type="checkbox" id="chk-controls" />
-          <span>Steuerung anzeigen</span>
-        </label>
-        <label class="settings-checkbox">
-          <input type="checkbox" id="chk-osd" />
-          <span>OSD-Leiste anzeigen</span>
-        </label>
-      </div>
-      
-      <div class="settings-section">
-        <div class="settings-title">Schriftgröße UI</div>
-        <div class="settings-buttons">
-          <button class="settings-btn" data-font-scale="1.0">100%</button>
-          <button class="settings-btn" data-font-scale="1.25">125%</button>
-          <button class="settings-btn" data-font-scale="1.5">150%</button>
-          <button class="settings-btn" data-font-scale="2.0">200%</button>
-        </div>
-      </div>
-      
-      <div class="settings-section">
-        <div class="settings-title">Logo/Cover Größe</div>
-        <div class="settings-buttons">
-          <button class="settings-btn" data-image-scale="1.0">100%</button>
-          <button class="settings-btn" data-image-scale="1.25">125%</button>
-          <button class="settings-btn" data-image-scale="1.5">150%</button>
-          <button class="settings-btn" data-image-scale="2.0">200%</button>
-        </div>
-      </div>
-      
-      <div class="settings-section">
-        <div class="settings-title">Weitere Optionen</div>
-        <label class="settings-checkbox">
-          <input type="checkbox" id="chk-resume" />
-          <span>Letzte Wiedergabe fortsetzen</span>
-        </label>
-        <label class="settings-checkbox">
-          <input type="checkbox" id="chk-log-tabs" />
-          <span>Log-Tabs anzeigen</span>
-        </label>
-        <label class="settings-checkbox">
-          <input type="checkbox" id="chk-window-decoration" />
-          <span>Fensterdekoration</span>
-        </label>
-      </div>
-    </div>
+    <!-- Settings Panel (wird durch renderSettingsMenu() gefüllt) -->
+    <div id="settings-panel" class="settings-panel hidden"></div>
   </div>
 
   <!-- Tab-Leiste (immer sichtbar, Klick zieht Info-Panel auf) -->
