@@ -1651,26 +1651,27 @@ function renderSettingsMenu() {
       if (!settingItem) return;
       
       if (settingItem.type === "checkbox") {
-        // Toggle den entsprechenden State UND visuelle Änderungen sofort anwenden
+        // Lese den aktuellen input.checked Wert (nicht invertiert!)
+        const newValue = input.checked;
         if (settingItem.stateKey === "sidebar") {
-          state.ui.sidebar = !state.ui.sidebar;
-          setUI("sidebar", state.ui.sidebar);
+          state.ui.sidebar = newValue;
+          setUI("sidebar", newValue);
         } else if (settingItem.stateKey === "info") {
-          state.ui.info = !state.ui.info;
-          setUI("info", state.ui.info);
+          state.ui.info = newValue;
+          setUI("info", newValue);
         } else if (settingItem.stateKey === "controls") {
-          state.ui.controls = !state.ui.controls;
-          setUI("controls", state.ui.controls);
+          state.ui.controls = newValue;
+          setUI("controls", newValue);
         } else if (settingItem.stateKey === "osd") {
-          state.ui.osd = !state.ui.osd;
-          setUI("osd", state.ui.osd);
+          state.ui.osd = newValue;
+          setUI("osd", newValue);
         } else if (settingItem.stateKey === "resumeEnabled") {
-          state.resumeEnabled = !state.resumeEnabled;
+          state.resumeEnabled = newValue;
         } else if (settingItem.stateKey === "windowDecoration") {
-          state.windowDecoration = !state.windowDecoration;
+          state.windowDecoration = newValue;
           updateWindowDecorationDragState();
         } else if (settingItem.stateKey === "showLogTabs") {
-          state.showLogTabs = !state.showLogTabs;
+          state.showLogTabs = newValue;
           updateLogTabsVisibility();
         }
         saveSession();
