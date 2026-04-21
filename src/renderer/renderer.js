@@ -952,11 +952,35 @@ document.addEventListener("fullscreenchange", () => {
 
 // Alt+F5: Sidebar Toggle wenn inaktiv (Zugang für Nutzer mit versteckter Sidebar)
 document.addEventListener("keydown", (e) => {
+  // ALT+F5: Sidebar-Toggle (nur wenn sidebarEnabled=false)
   if (e.altKey && e.key === "F5") {
     e.preventDefault();
-    if (!state.ui.sidebar) {
-      setUI("sidebar", true);
+    
+    // Nur aktiv wenn Sidebar disabled ist (sidebarEnabled=false)
+    if (!state.ui.sidebarEnabled) {
+      console.log("[HOTKEY-ALT+F5] Sidebar disabled, hiding all UI elements");
+      
+      // Alle sichtbaren UI-Elemente ausblenden
+      state.ui.sidebar = false;
+      state.ui.info = false;
+      state.ui.controls = false;
+      
+      setUI("sidebar", false);
+      setUI("info", false);
+      setUI("controls", false);
+      saveSession();
       renderSettingsMenu();
+      
+      // Nach 10ms: Toggle ausführen
+      setTimeout(() => {
+        console.log("[HOTKEY-ALT+F5] After 10ms - toggling sidebar");
+        state.ui.sidebar = !state.ui.sidebar;
+        setUI("sidebar", state.ui.sidebar);
+        saveSession();
+        renderSettingsMenu();
+      }, 10);
+    } else {
+      console.log("[HOTKEY-ALT+F5] Sidebar enabled, hotkey inactive");
     }
   }
 });
@@ -1809,8 +1833,8 @@ function renderSettingsMenu() {
         
         if (settingItem.stateKey === "sidebar") {
           state.ui.sidebarEnabled = isNowChecked;
-          // Sidebar bleibt offen/zu wie es ist - nur enabled-Status ändert sich
-          // (setUI wird NICHT aufgerufen - Sidebar-Sichtbarkeit nicht verändern)
+          // Sidebar-Sichtbarkeit ändert sich NICHT durch Checkbox
+          // (setUI wird NICHT aufgerufen - Sidebar behält ihren aktuellen Zustand)
         } else if (settingItem.stateKey === "info") {
           // Checkbox controls both enabled and visible: checked = enable+open, unchecked = disable+close
           console.log(`[SETTINGS-INFO] Checkbox changed: isNowChecked=${isNowChecked}`);
