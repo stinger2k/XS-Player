@@ -67,15 +67,21 @@ function saveProfiles(s: ProfileStore) {
 
 // ─── Window State Store (before showing window) ──────────────────────────────
 
-interface WindowState { x?: number; y?: number; width?: number; height?: number; }
+interface WindowState { x?: number; y?: number; width?: number; height?: number; windowDecoration?: boolean; }
 
 const windowStatePath = path.join(app.getPath("userData"), "window-state.json");
 function loadWindowState(): WindowState {
   try { if (fs.existsSync(windowStatePath)) return JSON.parse(fs.readFileSync(windowStatePath, "utf8")); } catch {}
-  return {};
+  return { windowDecoration: true }; // Default: mit Dekoration
 }
 function saveWindowState(state: WindowState) {
-  try { fs.mkdirSync(path.dirname(windowStatePath), { recursive: true }); fs.writeFileSync(windowStatePath, JSON.stringify(state, null, 2), "utf8"); } catch {}
+  try {
+    // Merge mit existierte State um windowDecoration zu behalten
+    const currentState = fs.existsSync(windowStatePath) ? JSON.parse(fs.readFileSync(windowStatePath, "utf8")) : {};
+    const merged = { ...currentState, ...state };
+    fs.mkdirSync(path.dirname(windowStatePath), { recursive: true });
+    fs.writeFileSync(windowStatePath, JSON.stringify(merged, null, 2), "utf8");
+  } catch {}
 }
 
 // ─── PS Script Runner ────────────────────────────────────────────────────────
@@ -889,12 +895,9 @@ function createWindow() {
 
   const appIcon = path.join(__dirname, "..", "..", "ressources", "logo.ico");
 
-  // Lade gespeicherte Window-State vor Fenster-Erstellung
+  // Lade gespeicherte Window-State vor Fenster-Erstellung (inkl. windowDecoration)
   const savedState = loadWindowState();
-  
-  // windowDecorationEnabled wird vom Renderer gesetzt, wenn die Session geladen ist
-  // Siehe: ipcMain.on("setWindowDecoration", ...)
-  const windowDecorationEnabled = true; // TODO: Vom Renderer laden
+  const windowDecorationEnabled = savedState.windowDecoration !== false; // Default: true
   
   const windowConfig: any = {
     minWidth: 900, minHeight: 600,
@@ -1084,7 +1087,16 @@ ipcMain.handle("profiles:setActive", (_, id: string) => {
 });
 ipcMain.handle("shell:openExternal", (_, url: string) => shell.openExternal(url));
 ipcMain.handle("window:toggleDecoration", () => mpv.toggleWindowDecorations());
-ipcMain.handle("window:setDecoration", (_, enabled: boolean) => mpv.setWindowDecorationsState(enabled));
+ipcMain.handle("window:setDecoration", (_, enabled: boolean) => {
+  mpv.setWindowDecorationsState(enabled);
+  // Speichere auch in window-state.json für den nächsten App-Start
+  try {
+    const currentState = loadWindowState();
+    currentState.windowDecoration = enabled;
+    saveWindowState(currentState);
+  } catch {}
+  return enabled;
+});
 ipcMain.handle("window:minimize", () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize(); });
 ipcMain.handle("window:maximize", () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize(); } });
 ipcMain.handle("window:close",    () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close(); });

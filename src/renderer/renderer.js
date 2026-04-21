@@ -887,13 +887,17 @@ if (mpvClickCatcher) {
     console.log("[UI] Rechtsklick: toggle Sidebar/Controls");
     e.preventDefault();
     e.stopPropagation();
-    // Rechtsklick togglet basierend auf tatsächlicher Sichtbarkeit (DOM-Klasse), nicht auf state.ui.sidebar
+    // Rechtsklick togglet beide unabhängig basierend auf tatsächlicher Sichtbarkeit (DOM-Klasse)
     // (state ist nur die Einstellung, die visuell noch nicht angewendet sein kann)
     const sidebarHidden = $("sidebar").classList.contains("hidden");
-    const nextVisible = sidebarHidden; // Wenn versteckt → zeige an
-    console.log("[UI] Rechtsklick toggle: sidebarHidden=", sidebarHidden, "→ nextVisible=", nextVisible);
-    setUI("sidebar",  nextVisible);
-    setUI("controls", nextVisible);
+    const controlsHidden = $("controls-bar").classList.contains("hidden");
+    
+    const sidebarNextVisible = sidebarHidden; // Wenn versteckt → zeige an
+    const controlsNextVisible = controlsHidden; // Wenn versteckt → zeige an
+    
+    console.log("[UI] Rechtsklick toggle: sidebarHidden=", sidebarHidden, "→", sidebarNextVisible, "| controlsHidden=", controlsHidden, "→", controlsNextVisible);
+    setUI("sidebar",  sidebarNextVisible);
+    setUI("controls", controlsNextVisible);
   });
   mpvClickCatcher.addEventListener("contextmenu", e => {
     e.preventDefault();
