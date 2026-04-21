@@ -935,8 +935,8 @@ document.addEventListener("keydown", (e) => {
   if (e.altKey && e.key === "F5") {
     e.preventDefault();
     if (!state.ui.sidebar) {
-      console.log("[UI] Alt+F5: toggle sidebar from hidden state");
       setUI("sidebar", true);
+      renderSettingsMenu();  // Update checkbox state
     }
   }
 });
@@ -1137,10 +1137,14 @@ console.log("[BOOT] renderer startup");
       // Klick auf bereits aktiven Tab → Panel zuklappen/aufklappen (toggle)
       if (ptab.classList.contains("active") && state.ui.info) {
         toggleUI("info");
+        renderSettingsMenu();  // Update checkbox state
         return;
       }
       // Panel öffnen falls zu
-      if (!state.ui.info) setUI("info", true);
+      if (!state.ui.info) {
+        setUI("info", true);
+        renderSettingsMenu();  // Update checkbox state
+      }
       // Tab wechseln + merken
       state.activePanel = panel;
       switchPanel(panel);
@@ -1148,6 +1152,7 @@ console.log("[BOOT] renderer startup");
     }
     // Klick auf Toggle-Icon oder leere Fläche → auf/zuklappen
     toggleUI("info");
+    renderSettingsMenu();  // Update checkbox state
   });
   $("btn-switch-profile").addEventListener("click", (e) => {
     e.stopPropagation();
