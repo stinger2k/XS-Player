@@ -1136,14 +1136,19 @@ console.log("[BOOT] renderer startup");
       const panel = ptab.dataset.panel;
       // Klick auf bereits aktiven Tab → Panel zuklappen/aufklappen (toggle)
       if (ptab.classList.contains("active") && state.ui.info) {
-        toggleUI("info");
-        renderSettingsMenu();  // Update checkbox state
+        state.ui.info = !state.ui.info;
+        setUI("info", state.ui.info);
+        saveSession();
+        renderSettingsMenu();
         return;
       }
       // Panel öffnen falls zu
       if (!state.ui.info) {
+        state.ui.infoEnabled = true;  // Aktiviere auch die checkbox
+        state.ui.info = true;
         setUI("info", true);
-        renderSettingsMenu();  // Update checkbox state
+        saveSession();
+        renderSettingsMenu();
       }
       // Tab wechseln + merken
       state.activePanel = panel;
@@ -1151,8 +1156,14 @@ console.log("[BOOT] renderer startup");
       return;
     }
     // Klick auf Toggle-Icon oder leere Fläche → auf/zuklappen
-    toggleUI("info");
-    renderSettingsMenu();  // Update checkbox state
+    state.ui.info = !state.ui.info;
+    // Wenn Panel aufgeklappt wird, auch die checkbox aktivieren
+    if (state.ui.info) {
+      state.ui.infoEnabled = true;
+    }
+    setUI("info", state.ui.info);
+    saveSession();
+    renderSettingsMenu();
   });
   $("btn-switch-profile").addEventListener("click", (e) => {
     e.stopPropagation();
