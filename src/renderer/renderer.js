@@ -1217,11 +1217,15 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     $("login-screen").classList.remove("active");
     $("player-screen").classList.add("active");
 
-    // UI-Defaults setzen (werden später durch loadSession überschrieben)
-    setUI("osd", true);
-    setUI("sidebar", true);
-    setUI("controls", true);
-    state.ui.info = false;
+    // ZUERST Session laden um state.ui korrekt zu füllen
+    const session = loadSession();
+    
+    // Dann UI-Einstellungen anwenden basierend auf geladenem Session-State
+    // (oder defaults falls keine Session)
+    setUI("sidebar", state.ui.sidebar);
+    setUI("info", state.ui.info);
+    setUI("controls", state.ui.controls);
+    setUI("osd", state.ui.osd);
 
     initEPGStore().catch(err => console.warn("[EPG-STORE] init failed", err));
 
@@ -1236,7 +1240,6 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
       }
     })();
 
-    const session = loadSession();
     const storedVolume = Number.isFinite(state.volume) ? state.volume : 80;
     $("vol-slider").value = String(storedVolume);
     $("vol-val").textContent = storedVolume;
@@ -1249,23 +1252,8 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     updateLogTabVisibility();
     updateWindowDecorationDragState();
     
-    // Wenn Session vorhanden: geladene UI-Einstellungen anwenden (überschreibt Defaults)
-    if (session) {
-      setUI("sidebar", state.ui.sidebar);
-      setUI("info", state.ui.info);
-      setUI("controls", state.ui.controls);
-      setUI("osd", state.ui.osd);
-      api.setWindowDecoration(state.windowDecoration).catch(() => {});
-    } else {
-      // WICHTIG: Wenn KEINE Session, reset state.ui zu den Default-Werten (nicht die setUI Defaults!)
-      // Die vorherigen setUI() Aufrufe setzten controls=true als Default, aber das ist falsch
-      // wenn keine Session existiert - wir sollten die Original-Defaults verwenden
-      state.ui = { sidebar: false, info: false, controls: false, osd: true };
-      console.log("[connectWithProfile] No session found - reset state.ui to defaults");
-    }
-    if (session && state.windowBounds) {
-      api.setWindowBounds(state.windowBounds).catch(() => {});
-    }
+    // Window decoration from session
+    api.setWindowDecoration(state.windowDecoration).catch(() => {});
     if (session && state.resumeEnabled) {
       const mode = session.mode || "live";
       state.mode = mode;
