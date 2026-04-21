@@ -576,12 +576,23 @@ function switchPanel(panel) {
   state.activePanel = panel;
 }
 
-function updateLogTabVisibility() {
+function updateLogTabsVisibility() {
+  // Beide .log-tab UND Buttons (btn-log-*) ausblenden/einblenden
   document.querySelectorAll(".log-tab").forEach(el => el.classList.toggle("hidden", !state.showLogTabs));
+  const logBtns = [$("#btn-log-renderer"), $("#btn-log-epg"), $("#btn-log-epg-extended"), $("#btn-log-mpv"), $("#btn-log-debug")];
+  logBtns.forEach(btn => {
+    if (btn) btn.style.display = state.showLogTabs ? "inline-flex" : "none";
+  });
+  // Wenn Debug-Tabs ausgeblendet werden und ein Log-Tab aktiv ist, zurück zu now-next
   if (!state.showLogTabs && ["renderer-log", "epg-log", "log", "debug-log"].includes(state.activePanel)) {
     state.activePanel = "now-next";
     switchPanel("now-next");
   }
+}
+
+// Fallback für alte Funktionsaufrufe
+function updateLogTabVisibility() {
+  updateLogTabsVisibility();
 }
 
 function updateWindowDecorationDragState() {
@@ -872,8 +883,11 @@ if (mpvClickCatcher) {
     console.log("[UI] Rechtsklick: toggle Sidebar/Controls");
     e.preventDefault();
     e.stopPropagation();
-    // Rechtsklick togglet Sidebar und Controls
-    const nextVisible = !state.ui.sidebar;
+    // Rechtsklick togglet basierend auf tatsächlicher Sichtbarkeit (DOM-Klasse), nicht auf state.ui.sidebar
+    // (state ist nur die Einstellung, die visuell noch nicht angewendet sein kann)
+    const sidebarHidden = $("sidebar").classList.contains("hidden");
+    const nextVisible = sidebarHidden; // Wenn versteckt → zeige an
+    console.log("[UI] Rechtsklick toggle: sidebarHidden=", sidebarHidden, "→ nextVisible=", nextVisible);
     setUI("sidebar",  nextVisible);
     setUI("controls", nextVisible);
   });
@@ -1653,13 +1667,6 @@ function renderSettingsMenu() {
         renderSettingsMenu();
       }
     });
-  });
-}
-
-function updateLogTabsVisibility() {
-  const logBtns = [$("btn-log-renderer"), $("btn-log-epg"), $("btn-log-epg-extended"), $("btn-log-mpv"), $("btn-log-debug")];
-  logBtns.forEach(btn => {
-    if (btn) btn.style.display = state.showLogTabs ? "inline-flex" : "none";
   });
 }
 
