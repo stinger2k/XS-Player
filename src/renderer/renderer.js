@@ -1151,14 +1151,16 @@ console.log("[BOOT] renderer startup");
         renderSettingsMenu();
         return;
       }
-      // Panel öffnen falls zu
-      if (!state.ui.info) {
-        console.log("[PANEL-TAB-BAR] Open panel");
-        state.ui.infoEnabled = true;  // Aktiviere auch die checkbox
+      // Panel öffnen falls zu - aber NUR wenn infoEnabled=true (Strict Mode)
+      if (!state.ui.info && state.ui.infoEnabled) {
+        console.log("[PANEL-TAB-BAR] Open panel (infoEnabled=true)");
         state.ui.info = true;
         setUI("info", true);
         saveSession();
         renderSettingsMenu();
+      } else if (!state.ui.info && !state.ui.infoEnabled) {
+        console.log("[PANEL-TAB-BAR] Cannot open panel: infoEnabled=false (Strict Mode - panel disabled)");
+        return;
       }
       // Tab wechseln + merken
       console.log("[PANEL-TAB-BAR] Switch panel to:", panel);
