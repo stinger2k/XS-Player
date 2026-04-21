@@ -1145,8 +1145,9 @@ console.log("[BOOT] renderer startup");
       // Klick auf bereits aktiven Tab → Panel zuklappen/aufklappen (toggle)
       if (ptab.classList.contains("active") && state.ui.info) {
         console.log("[PANEL-TAB-BAR] Toggle panel closed");
-        state.ui.info = !state.ui.info;
-        setUI("info", state.ui.info);
+        state.ui.infoEnabled = false;  // Sync: setze auch infoEnabled
+        state.ui.info = false;         // Close panel
+        setUI("info", false);
         saveSession();
         renderSettingsMenu();
         return;
@@ -1154,7 +1155,7 @@ console.log("[BOOT] renderer startup");
       // Panel öffnen falls zu - aber NUR wenn infoEnabled=true (Strict Mode)
       if (!state.ui.info && state.ui.infoEnabled) {
         console.log("[PANEL-TAB-BAR] Open panel (infoEnabled=true)");
-        state.ui.info = true;
+        state.ui.info = true;         // Open panel (infoEnabled already true)
         setUI("info", true);
         saveSession();
         renderSettingsMenu();
@@ -1175,6 +1176,11 @@ console.log("[BOOT] renderer startup");
     if (state.ui.infoEnabled) {
       state.ui.info = !state.ui.info;
       console.log(`[PANEL-TAB-BAR] Toggle: info=${state.ui.info}`);
+      // Wenn Panel geschlossen wird (info→false), auch infoEnabled=false setzen (Sync)
+      if (!state.ui.info) {
+        state.ui.infoEnabled = false;
+        console.log("[PANEL-TAB-BAR] Closing: also set infoEnabled=false for sync");
+      }
       setUI("info", state.ui.info);
       saveSession();
       renderSettingsMenu();
@@ -1690,7 +1696,7 @@ function updateSettingsCheckboxStates() {
     let shouldBeChecked = false;
     if (settingItem.type === "checkbox") {
       if (settingItem.stateKey === "sidebar") shouldBeChecked = state.ui.sidebarEnabled;
-      else if (settingItem.stateKey === "info") shouldBeChecked = state.ui.info;  // Zeige visible status
+      else if (settingItem.stateKey === "info") shouldBeChecked = state.ui.infoEnabled;  // Zeige enabled status, nicht visible
       else if (settingItem.stateKey === "controls") shouldBeChecked = state.ui.controlsEnabled;
       else if (settingItem.stateKey === "osd") shouldBeChecked = state.ui.osdEnabled;
       else if (settingItem.stateKey === "resumeEnabled") shouldBeChecked = state.resumeEnabled;
@@ -1731,7 +1737,7 @@ function renderSettingsMenu() {
     let isActive = false;
     if (item.type === "checkbox") {
       if (item.stateKey === "sidebar") isActive = state.ui.sidebarEnabled;
-      else if (item.stateKey === "info") isActive = state.ui.info;  // Zeige visible status
+      else if (item.stateKey === "info") isActive = state.ui.infoEnabled;  // Zeige enabled status, nicht visible
       else if (item.stateKey === "controls") isActive = state.ui.controlsEnabled;
       else if (item.stateKey === "osd") isActive = state.ui.osdEnabled;
       else if (item.stateKey === "resumeEnabled") isActive = state.resumeEnabled;
