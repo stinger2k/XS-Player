@@ -1171,10 +1171,12 @@ console.log("[BOOT] renderer startup");
     }
     // Klick auf Toggle-Icon oder leere Fläche → auf/zuklappen
     // Toggle funktioniert immer, unabhängig von infoEnabled
+    // Setzt auch Checkbox-Status: öffnen=enabled, schließen=disabled
     console.log("[PANEL-TAB-BAR] Toggle icon/empty area clicked");
     
     state.ui.info = !state.ui.info;
-    console.log(`[PANEL-TAB-BAR] Toggle: info=${state.ui.info}`);
+    state.ui.infoEnabled = state.ui.info;  // Sync: Checkbox-Status mit Sichtbarkeit setzen
+    console.log(`[PANEL-TAB-BAR] Toggle: info=${state.ui.info}, infoEnabled=${state.ui.infoEnabled}`);
     setUI("info", state.ui.info);
     saveSession();
     renderSettingsMenu();
