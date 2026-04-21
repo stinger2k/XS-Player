@@ -1256,6 +1256,12 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
       setUI("controls", state.ui.controls);
       setUI("osd", state.ui.osd);
       api.setWindowDecoration(state.windowDecoration).catch(() => {});
+    } else {
+      // WICHTIG: Wenn KEINE Session, reset state.ui zu den Default-Werten (nicht die setUI Defaults!)
+      // Die vorherigen setUI() Aufrufe setzten controls=true als Default, aber das ist falsch
+      // wenn keine Session existiert - wir sollten die Original-Defaults verwenden
+      state.ui = { sidebar: false, info: false, controls: false, osd: true };
+      console.log("[connectWithProfile] No session found - reset state.ui to defaults");
     }
     if (session && state.windowBounds) {
       api.setWindowBounds(state.windowBounds).catch(() => {});
