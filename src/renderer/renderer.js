@@ -507,6 +507,21 @@ function loadSession() {
         osd: data.ui?.osd ?? true,
         osdEnabled: data.ui?.osdEnabled ?? true,
       };
+      
+      // Konsistenz-Check: Wenn disabled, dann muss visible auch false sein
+      if (!state.ui.infoEnabled) {
+        state.ui.info = false;
+      }
+      if (!state.ui.sidebarEnabled) {
+        state.ui.sidebar = false;
+      }
+      if (!state.ui.controlsEnabled) {
+        state.ui.controls = false;
+      }
+      if (!state.ui.osdEnabled) {
+        state.ui.osd = false;
+      }
+      
       state.resumeEnabled = data.resumeEnabled !== false;
       state.selCatPerMode = data.selCatPerMode || { live: null, vod: null, series: null, radio: null };
       state.volume = Number.isFinite(data.volume) ? data.volume : state.volume;
