@@ -1675,6 +1675,12 @@ function renderSettingsMenu() {
       const label = input.closest(".settings-checkbox");
       const settingId = label.dataset.settingId;
       const settingItem = SETTINGS_MENU.find(s => s.id === settingId);
+      
+      if (settingItem?.stateKey === "controls") {
+        const oldState = state.ui.controls;
+        console.log(`[CHECKBOX-CONTROLS-SYNC] BEFORE: input.checked=${input.checked}, state.ui.controls=${oldState}`);
+      }
+      
       console.log(`[CHECKBOX-CHANGE] Event fired for ${settingId}, input.checked=${input.checked}`);
       if (!settingItem) return;
       
