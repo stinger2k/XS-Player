@@ -452,6 +452,8 @@ function saveSession() {
     seriesId: state.selSeriesId || null,
     episodeId: state.selEpisodeId || null,
     lastPlayInfo: state.lastPlayInfo || null,
+    // UI-Einstellungen speichern (Sichtbarkeit, Dekoration, etc.)
+    ui: state.ui,
     resumeEnabled: state.resumeEnabled,
     volume: Number.isFinite(state.volume) ? state.volume : +$("vol-slider").value,
     showLogTabs: state.showLogTabs,
@@ -489,6 +491,8 @@ function loadSession() {
     const raw = localStorage.getItem(key);
     if (raw) {
       const data = JSON.parse(raw);
+      // UI-Einstellungen laden
+      state.ui = data.ui || { sidebar: false, info: false, controls: false, osd: true };
       state.resumeEnabled = data.resumeEnabled !== false;
       state.selCatPerMode = data.selCatPerMode || { live: null, vod: null, series: null, radio: null };
       state.volume = Number.isFinite(data.volume) ? data.volume : state.volume;
@@ -1200,6 +1204,7 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     $("login-screen").classList.remove("active");
     $("player-screen").classList.add("active");
 
+    // UI-Defaults setzen (werden später durch loadSession überschrieben)
     setUI("osd", true);
     setUI("sidebar", true);
     setUI("controls", true);
@@ -1230,7 +1235,13 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     
     updateLogTabVisibility();
     updateWindowDecorationDragState();
+    
+    // Wenn Session vorhanden: geladene UI-Einstellungen anwenden (überschreibt Defaults)
     if (session) {
+      setUI("sidebar", state.ui.sidebar);
+      setUI("info", state.ui.info);
+      setUI("controls", state.ui.controls);
+      setUI("osd", state.ui.osd);
       api.setWindowDecoration(state.windowDecoration).catch(() => {});
     }
     if (session && state.windowBounds) {
@@ -1636,16 +1647,19 @@ function renderSettingsMenu() {
       if (!settingItem) return;
       
       if (settingItem.type === "checkbox") {
-        // Toggle den entsprechenden State - NUR State speichern, keine visuellen Änderungen sofort
-        // Visuelle Änderungen erfolgen nur bei echten Toggles (Rechtsklick, Alt+F5, alte Checkboxes)
+        // Toggle den entsprechenden State UND visuelle Änderungen sofort anwenden
         if (settingItem.stateKey === "sidebar") {
           state.ui.sidebar = !state.ui.sidebar;
+          setUI("sidebar", state.ui.sidebar);
         } else if (settingItem.stateKey === "info") {
           state.ui.info = !state.ui.info;
+          setUI("info", state.ui.info);
         } else if (settingItem.stateKey === "controls") {
           state.ui.controls = !state.ui.controls;
+          setUI("controls", state.ui.controls);
         } else if (settingItem.stateKey === "osd") {
           state.ui.osd = !state.ui.osd;
+          setUI("osd", state.ui.osd);
         } else if (settingItem.stateKey === "resumeEnabled") {
           state.resumeEnabled = !state.resumeEnabled;
         } else if (settingItem.stateKey === "windowDecoration") {

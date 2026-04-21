@@ -891,12 +891,17 @@ function createWindow() {
 
   // Lade gespeicherte Window-State vor Fenster-Erstellung
   const savedState = loadWindowState();
+  
+  // windowDecorationEnabled wird vom Renderer gesetzt, wenn die Session geladen ist
+  // Siehe: ipcMain.on("setWindowDecoration", ...)
+  const windowDecorationEnabled = true; // TODO: Vom Renderer laden
+  
   const windowConfig: any = {
     minWidth: 900, minHeight: 600,
     width: savedState.width || 1280,
     height: savedState.height || 800,
     backgroundColor: "#000000",
-    frame: true,
+    frame: windowDecorationEnabled, // Frameless wenn windowDecoration disabled
     autoHideMenuBar: true,
     icon: appIcon,
     webPreferences: {
