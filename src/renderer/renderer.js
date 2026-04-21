@@ -936,7 +936,7 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (!state.ui.sidebar) {
       setUI("sidebar", true);
-      renderSettingsMenu();  // Update checkbox state
+      if (state.mode === "settings") renderSettingsMenu();
     }
   }
 });
@@ -1139,7 +1139,7 @@ console.log("[BOOT] renderer startup");
         state.ui.info = !state.ui.info;
         setUI("info", state.ui.info);
         saveSession();
-        renderSettingsMenu();
+        if (state.mode === "settings") renderSettingsMenu();
         return;
       }
       // Panel öffnen falls zu
@@ -1148,7 +1148,7 @@ console.log("[BOOT] renderer startup");
         state.ui.info = true;
         setUI("info", true);
         saveSession();
-        renderSettingsMenu();
+        if (state.mode === "settings") renderSettingsMenu();
       }
       // Tab wechseln + merken
       state.activePanel = panel;
@@ -1163,7 +1163,7 @@ console.log("[BOOT] renderer startup");
     }
     setUI("info", state.ui.info);
     saveSession();
-    renderSettingsMenu();
+    if (state.mode === "settings") renderSettingsMenu();
   });
   $("btn-switch-profile").addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1254,9 +1254,6 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     setUI("info", state.ui.infoEnabled && state.ui.info);
     setUI("controls", state.ui.controlsEnabled && state.ui.controls);
     setUI("osd", state.ui.osdEnabled && state.ui.osd);
-    
-    // Checkboxen basierend auf geladenem Zustand aktualisieren
-    renderSettingsMenu();
     
     // Passe Sidebar-Breite an wenn Tabs nicht passen
     setTimeout(adjustSidebarForTabs, 100);
