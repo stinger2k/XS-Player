@@ -1363,6 +1363,9 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
         } catch (err) {
           console.error("[LOGIN] resume failed", err);
         }
+        // Render Settings menu after login (while panel is still hidden)
+        // This makes checkboxes ready for efficient updates on manual toggles
+        renderSettingsMenu();
       }, 100);
     }
 
