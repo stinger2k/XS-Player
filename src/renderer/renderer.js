@@ -1833,6 +1833,21 @@ function renderSettingsMenu() {
         
         if (settingItem.stateKey === "sidebar") {
           state.ui.sidebarEnabled = isNowChecked;
+          
+          // Wenn Sidebar aktiviert wird (checked): Auch andere UI-Elemente aktivieren
+          if (isNowChecked) {
+            console.log("[SETTINGS-SIDEBAR] Sidebar checked: Enabling other UI elements");
+            state.ui.infoEnabled = true;
+            state.ui.info = true;
+            state.ui.controlsEnabled = true;
+            state.ui.controls = true;
+            state.ui.osdEnabled = true;
+            state.ui.osd = true;
+            
+            setUI("info", true);
+            setUI("controls", true);
+            setUI("osd", true);
+          }
           // Sidebar-Sichtbarkeit ändert sich NICHT durch Checkbox
           // (setUI wird NICHT aufgerufen - Sidebar behält ihren aktuellen Zustand)
         } else if (settingItem.stateKey === "info") {
