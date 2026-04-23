@@ -281,24 +281,28 @@ class XtreamClient {
 // ── Settings Menu ────────────────────────────────────────────────────────────
 
 const SETTINGS_MENU = [
-  { id: "sidebar",     label: "Sidebar anzeigen",           type: "checkbox", stateKey: "sidebar" },
-  { id: "info",        label: "Info-Panel anzeigen",        type: "checkbox", stateKey: "info" },
-  { id: "controls",    label: "Steuerung anzeigen",         type: "checkbox", stateKey: "controls" },
-  { id: "osd",         label: "OSD-Leiste anzeigen",        type: "checkbox", stateKey: "osd" },
+  { id: "caption_ui",     label: "UI-Elemente",           type: "caption"  },
+  { id: "sidebar",     label: "Side-Panel",           type: "checkbox", stateKey: "sidebar" },
+  { id: "info",        label: "Info-Panel",        type: "checkbox", stateKey: "info" },
+  { id: "controls",    label: "Player-Steuerelemente",         type: "checkbox", stateKey: "controls" },
+  { id: "osd",         label: "Titel-Leiste",        type: "checkbox", stateKey: "osd" },
   { id: "sep1",        label: "",                           type: "separator" },
-  { id: "resume",      label: "Session-Wiederaufnahme",    type: "checkbox", stateKey: "resumeEnabled" },
-  { id: "window-dec",  label: "Fenster-Dekoration",        type: "checkbox", stateKey: "windowDecoration" },
-  { id: "log-tabs",    label: "Debug-Tabs anzeigen",       type: "checkbox", stateKey: "showLogTabs" },
+  { id: "font100",     label: "Font-Scale 100%",          type: "font-checkbox", scale: 1.0 },
+  { id: "font110",     label: "Font-Scale 110%",          type: "font-checkbox", scale: 1.1 },
+  { id: "font120",     label: "Font-Scale 120%",          type: "font-checkbox", scale: 1.2 },
+  { id: "font150",     label: "Font-Scale 150%",          type: "font-checkbox", scale: 1.5 },
   { id: "sep2",        label: "",                           type: "separator" },
-  { id: "font80",      label: "Schriftgröße 80%",           type: "font-checkbox", scale: 0.8 },
-  { id: "font100",     label: "Schriftgröße 100%",          type: "font-checkbox", scale: 1.0 },
-  { id: "font125",     label: "Schriftgröße 125%",          type: "font-checkbox", scale: 1.25 },
-  { id: "font150",     label: "Schriftgröße 150%",          type: "font-checkbox", scale: 1.5 },
+  { id: "icon100",     label: "Icon-Scale 100%",            type: "icon-checkbox", scale: 1.0 },
+  { id: "icon120",     label: "Icon-Scale 120%",            type: "icon-checkbox", scale: 1.2 },
+  { id: "icon150",     label: "Icon-Scale 150%",            type: "icon-checkbox", scale: 1.5 },
+  { id: "icon200",     label: "Icon-Scale 200%",            type: "icon-checkbox", scale: 2.0 },
   { id: "sep3",        label: "",                           type: "separator" },
-  { id: "icon80",      label: "Icon-Größe 80%",             type: "icon-checkbox", scale: 0.8 },
-  { id: "icon100",     label: "Icon-Größe 100%",            type: "icon-checkbox", scale: 1.0 },
-  { id: "icon125",     label: "Icon-Größe 125%",            type: "icon-checkbox", scale: 1.25 },
-  { id: "icon150",     label: "Icon-Größe 150%",            type: "icon-checkbox", scale: 1.5 },
+  { id: "caption_lf",     label: "Verhalten",           type: "caption"  },
+  { id: "resume",      label: "Nach Neustart fortsetzen",    type: "checkbox", stateKey: "resumeEnabled" },
+  { id: "window-dec",  label: "Fenster-Dekoration (Neustart erforderlich)",        type: "checkbox", stateKey: "windowDecoration" },
+  { id: "sep4",        label: "",                           type: "separator" },
+  { id: "log-tabs",    label: "Debug-Tabs anzeigen",       type: "checkbox", stateKey: "showLogTabs" },
+  { id: "sep5",        label: "",                           type: "separator" },
 ];
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -312,6 +316,7 @@ const state = {
   // UI visibility + enabled status (checkbox)
   ui: {
     sidebar: false, sidebarEnabled: true,         // visible, checkbox status
+    sidebarCollapsed: false,                      // collapsed by X-button (independent of toggle state)
     info: false, infoEnabled: true,               // visible, checkbox status
     controls: false, controlsEnabled: true,       // visible, checkbox status
     osd: true, osdEnabled: true,                  // visible, checkbox status
@@ -344,6 +349,55 @@ const state = {
 let _streamInfoScrollTop = 0;
 let _rendererReady = false;
 let _pendingPlay = null;
+
+// ── LOGIN-SCREEN / PLAYER-SCREEN DEBUG LOGGING ─────────────────────────────
+
+// Audit-Logging für alle classList.add/remove auf login-screen und player-screen
+// um doppelte Aufrufe zu erkennen
+function auditScreenClassList(element, method, className) {
+  const err = new Error().stack.split('\n')[2]?.trim() || 'unknown';
+  const match = err.match(/\(([^:]+):(\d+):(\d+)\)/) || err.match(/at\s+([^:]+):(\d+)/);
+  const info = match ? `${match[1]?.split('\\').pop()}:${match[2]}` : err;
+  console.log(`[AUDIT] ${element.id}.classList.${method}("${className}") | ${info}`);
+}
+
+// Patch classList für Audit-Logging
+const origLoginScreen = document.getElementById("login-screen");
+const origPlayerScreen = document.getElementById("player-screen");
+
+if (origLoginScreen) {
+  const origLoginAdd = origLoginScreen.classList.add;
+  const origLoginRemove = origLoginScreen.classList.remove;
+  origLoginScreen.classList.add = function(...args) {
+    for (const cls of args) {
+      if (cls === "active") auditScreenClassList(origLoginScreen, "add", cls);
+    }
+    return origLoginAdd.apply(this, args);
+  };
+  origLoginScreen.classList.remove = function(...args) {
+    for (const cls of args) {
+      if (cls === "active") auditScreenClassList(origLoginScreen, "remove", cls);
+    }
+    return origLoginRemove.apply(this, args);
+  };
+}
+
+if (origPlayerScreen) {
+  const origPlayerAdd = origPlayerScreen.classList.add;
+  const origPlayerRemove = origPlayerScreen.classList.remove;
+  origPlayerScreen.classList.add = function(...args) {
+    for (const cls of args) {
+      if (cls === "active") auditScreenClassList(origPlayerScreen, "add", cls);
+    }
+    return origPlayerAdd.apply(this, args);
+  };
+  origPlayerScreen.classList.remove = function(...args) {
+    for (const cls of args) {
+      if (cls === "active") auditScreenClassList(origPlayerScreen, "remove", cls);
+    }
+    return origPlayerRemove.apply(this, args);
+  };
+}
 
 function queuePlay(url, title) {
   if (!_rendererReady) {
@@ -436,6 +490,8 @@ function showRenderOverlay(txt = "Lade Playlist…") {
   if (!overlay || !textEl) return;
   textEl.textContent = txt;
   overlay.classList.remove("hidden");
+  // Positioniere den Spinner mittig im mpv-Bereich
+  updateRenderOverlayPosition();
 }
 
 function hideRenderOverlay() {
@@ -546,8 +602,21 @@ const $ = id => document.getElementById(id);
 
 // ── Renderer-Log: console.log Ausgaben im UI Panel erfassen ──────────────────
 const _origLog = console.log.bind(console);
-let _logPaused = false;
-let _logFilter = "";
+// Panel-spezifische Pause- und Filter-States
+const _logPausedState = {
+  "log": false,
+  "renderer-log": false,
+  "epg-log": false,
+  "epg-extended-log": false,
+  "debug-log": false
+};
+const _logFilterState = {
+  "log": "",
+  "renderer-log": "",
+  "epg-log": "",
+  "epg-extended-log": "",
+  "debug-log": ""
+};
 const _mpvLogBuffer = [];
 const _rendererLogBuffer = [];
 const _epgLogBuffer = [];
@@ -567,7 +636,7 @@ function rLog(...args) {
   const line = `[${_ts()}] ${msg}`;
   _rendererLogBuffer.push(line);
   if (_rendererLogBuffer.length > 500) _rendererLogBuffer.shift();
-  if (state.activePanel === "renderer-log") _refreshRendererLog();
+  if (state.activePanel === "renderer-log" && !_logPausedState["renderer-log"]) _refreshRendererLog();
 }
 console.log = rLog;
 
@@ -766,7 +835,7 @@ function initInfoPanelResize() {
     boundsUpdateTimer = setTimeout(() => {
       sendBounds();
       boundsUpdateTimer = null;
-    }, 5);
+    }, 2);
   };
 
   const onMouseUp = () => {
@@ -849,6 +918,68 @@ function initSidebarResize() {
   });
 }
 
+function initCatScrollResize() {
+  const handle = $("cat-scroll-resize-handle");
+  const catScroll = $("cat-list");
+  const streamsContent = $("streams-content");
+  if (!handle || !catScroll || !streamsContent) return;
+
+  let resizeState = null;
+  let boundsUpdateTimer = null;
+
+  const onMouseMove = (e) => {
+    if (!resizeState) return;
+    const { startY, containerHeight } = resizeState;
+    const dy = e.screenY - startY;
+    
+    // Berechne neue Höhe: Kategorien können 25% bis 75% der Container-Höhe sein
+    const minCatHeight = containerHeight * 0.25;  // 25% minimum
+    const maxCatHeight = containerHeight * 0.75 - 4;  // 75% maximum (minus Handle-Höhe)
+    
+    const newHeight = Math.max(minCatHeight, Math.min(maxCatHeight, resizeState.startHeight + dy));
+    catScroll.style.height = newHeight + "px";
+    // Speichere als Prozentsatz (responsive für unterschiedliche Fenstergrößen)
+    const percentage = (newHeight / containerHeight) * 100;
+    const constrainedPct = Math.max(25, Math.min(75, percentage));
+    localStorage.setItem("xs_cat_scroll_height_pct", String(constrainedPct));
+    
+    // Debounce Bounds-Update
+    if (boundsUpdateTimer) clearTimeout(boundsUpdateTimer);
+    boundsUpdateTimer = setTimeout(() => {
+      sendBounds();
+      boundsUpdateTimer = null;
+    }, 5);
+  };
+
+  const onMouseUp = () => {
+    if (boundsUpdateTimer) {
+      clearTimeout(boundsUpdateTimer);
+      boundsUpdateTimer = null;
+    }
+    // Finale Bounds-Update nach Drag beendet
+    sendBounds();
+    resizeState = null;
+    window.removeEventListener("mousemove", onMouseMove);
+    window.removeEventListener("mouseup", onMouseUp);
+    handle.style.background = "transparent";
+  };
+
+  handle.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const catRect = catScroll.getBoundingClientRect();
+    const containerRect = streamsContent.getBoundingClientRect();
+    resizeState = {
+      startY: e.screenY,
+      startHeight: catRect.height,
+      containerHeight: containerRect.height
+    };
+    handle.style.background = "rgba(79, 142, 247, 0.6)";
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  });
+}
+
 function setSidebarOpen(open) {
   // Controls, Tab-Leiste und Info-Panel mit Sidebar mitverschieben
   ["controls-bar", "panel-tab-bar", "info-panel"].forEach(id =>
@@ -859,39 +990,62 @@ function setSidebarOpen(open) {
 function setUI(key, visible) {
   state.ui[key] = visible;
   if (key === "sidebar") {
-    $("sidebar").classList.toggle("hidden", !visible);
-    setSidebarOpen(visible);
+    // When toggling sidebar, reset the collapsed state (X-button can now expand it again)
+    state.ui.sidebarCollapsed = false;
+    updateSidebarVisibility();
   } else if (key === "controls") {
-    // Togglet nur Controls und Tab-Bar, NICHT das Info-Panel!
-    // Info-Panel wird nur durch seine eigene Checkbox kontrolliert
+    // Controls-Bar Sichtbarkeit steuern
     const controlsBar = $("controls-bar");
-    const panelTabBar = $("panel-tab-bar");
-    
     controlsBar.classList.toggle("hidden", !visible);
-    panelTabBar.classList.toggle("hidden", !visible);
+    
+    // Info-Panel und Tab-Leiste anpassen: wenn Controls versteckt und Info offen, dann resizen
+    const infoPanelOpen = state.ui.info && $("info-panel").classList.contains("open");
+    const tabBar = $("panel-tab-bar");
+    const infoPanel = $("info-panel");
+    
+    if (!visible && infoPanelOpen) {
+      // Controls versteckt UND Info-Panel aktiv → Info-Panel nach unten resiezen
+      tabBar.classList.add("controls-hidden");
+      infoPanel.classList.add("controls-hidden");
+    } else {
+      // Controls sichtbar oder Info-Panel inaktiv → normale Position
+      tabBar.classList.remove("controls-hidden");
+      infoPanel.classList.remove("controls-hidden");
+    }
     
     setTimeout(sendBounds, 3);
   } else if (key === "osd") {
     $("osd-top").classList.toggle("hidden", !visible);
+    // Sidebar-Position anpassen: wenn OSD sichtbar, dann nach unten rücken
+    $("sidebar").classList.toggle("osd-visible", visible);
     setTimeout(sendBounds, 3);
   } else if (key === "info") {
     console.log(`[setUI-info] Setting info panel to visible=${visible}`);
     const panel = $("info-panel");
+    const tabBar = $("panel-tab-bar");
     if (visible) {
       console.log(`[setUI-info] Opening info panel`);
       panel.classList.remove("hidden", "open");
+      tabBar.classList.remove("hidden");  // Tab-Leiste sichtbar machen
       requestAnimationFrame(() => panel.classList.add("open"));
       // Letzte aktive Tab-Ansicht wiederherstellen
       if (typeof switchPanel === "function") switchPanel(state.activePanel);
+      // Wenn Controls versteckt und Info geöffnet → resizing aktivieren
+      if (!state.ui.controls) {
+        panel.classList.add("controls-hidden");
+        tabBar.classList.add("controls-hidden");
+      }
       // Bounds nach CSS-Transition (0.08s = 80ms)
-      console.log(`[setUI-info] Scheduling sendBounds after 100ms`);
-      setTimeout(sendBounds, 100);
+      console.log(`[setUI-info] Scheduling sendBounds after 80ms`);
+      setTimeout(sendBounds, 80);
     } else {
       console.log(`[setUI-info] Closing info panel`);
-      panel.classList.remove("open");
+      panel.classList.remove("open", "controls-hidden");
+      tabBar.classList.remove("controls-hidden");
       setTimeout(() => {
         console.log(`[setUI-info] Adding hidden class after 120ms`);
         panel.classList.add("hidden");
+        tabBar.classList.add("hidden");  // Tab-Leiste verstecken
         sendBounds();
       }, 120);
     }
@@ -901,6 +1055,16 @@ function setUI(key, visible) {
 }
 
 function toggleUI(key) { setUI(key, !state.ui[key]); }
+
+/**
+ * Aktualisiert Sidebar-Sichtbarkeit basierend auf toggle-state UND collapsed-state
+ * Sidebar sichtbar = sidebar toggle aktiv UND nicht eingeklappt durch X-button
+ */
+function updateSidebarVisibility() {
+  const shouldBeVisible = state.ui.sidebar && !state.ui.sidebarCollapsed;
+  $("sidebar").classList.toggle("hidden", !shouldBeVisible);
+  setSidebarOpen(shouldBeVisible);
+}
 
 // ── Fullscreen Toggle ────────────────────────────────────────────────────────
 
@@ -1006,10 +1170,11 @@ function sendBounds() {
     infoH = match ? parseFloat(match[1]) : 238;
   }
   
-  // Bounds basieren auf enabled Status, nicht visible Status
-  // ABER: Wenn Info-Panel aktiv, reservieren Controls IMMER Platz (wegen Tab-Leiste)
-  const ctrlH = (state.ui.controlsEnabled || state.ui.info) ? 52 : 0;
-  const tabH = (state.ui.controlsEnabled || state.ui.info) ? 34 : 0;
+  // Berechne Bottom-Heights basierend auf SICHTBAREM Status
+  // Controls-Bar: nur wenn state.ui.controls === true
+  // Tab-Leiste: nur wenn state.ui.info === true (folgt Info-Panel)
+  const ctrlH = state.ui.controls ? 52 : 0;
+  const tabH = state.ui.info ? 34 : 0;
   
   const bottomH = ctrlH + tabH + infoH;
   const x = sidebarW;
@@ -1019,7 +1184,61 @@ function sendBounds() {
   const y = osdH + topPad;
   const w = Math.max(window.innerWidth - x, 10);
   const h = Math.max(window.innerHeight - y - bottomH, 10);
+  
+  // Debug: Verifiziere mpv-Bounds
+  console.log(`[sendBounds] viewport: ${window.innerWidth}x${window.innerHeight} | sidebar=${sidebarW}, osd=${osdH}, info=${infoH}, ctrl=${ctrlH}, tab=${tabH} | mpv-area: x=${x}, y=${y}, w=${w}, h=${h}`);
+  
   api.setBounds({ x, y, width: w, height: h });
+  
+  // ─ Overlays mittig im mpv-Bereich positionieren ─
+  updateOverlayPosition(x, y, w, h);
+  updateRenderOverlayPosition(x, y, w, h);
+}
+
+function updateOverlayPosition(x = null, y = null, width = null, height = null) {
+  const overlay = $("player-overlay");
+  if (!overlay) return;
+  
+  // Positioniere das Overlay mittig im mpv-Bereich
+  overlay.style.position = "fixed";
+  overlay.style.inset = "auto";  // Überschreibe inset: 0, damit left/top wirken
+  
+
+ // Wenn keine Bounds übergeben: zentriere auf Viewport (Fallback)
+  if (x === null || y === null || width === null || height === null) {
+    overlay.style.left = "50%";
+    overlay.style.top = "50%";
+    overlay.style.transform = "translate(-50%, -50%)";
+    console.log(`[updateOverlayPosition] Fallback: centered on viewport (50%, 50%)`);
+  } else {
+    // Zentriere im mpv-Bereich
+    overlay.style.left = (x + width / 2) + "px";
+    overlay.style.top = (y + height / 2) + "px";
+    overlay.style.transform = "translate(-50%, -50%)";  
+    console.log(`[updateOverlayPosition] mpv-bounds: x=${x}, y=${y}, w=${width}, h=${height} | overlay-center: left=${x + width / 2}, top=${y + height / 2}`);
+  }
+}
+
+function updateRenderOverlayPosition(x = null, y = null, width = null, height = null) {
+  const overlay = $("render-overlay");
+  if (!overlay) return;
+  
+  overlay.style.position = "fixed";
+  overlay.style.inset = "auto";
+  
+  // Wenn keine Bounds übergeben: zentriere auf Viewport (Fallback)
+  if (x === null || y === null || width === null || height === null) {
+    overlay.style.left = "50%";
+    overlay.style.top = "50%";
+    overlay.style.transform = "translate(-50%, -50%)";
+    console.log(`[updateRenderOverlayPosition] Fallback: centered on viewport (50%, 50%)`);
+  } else {
+    // Zentriere im mpv-Bereich
+    overlay.style.left = (x + width / 2) + "px";
+    overlay.style.top = (y + height / 2) + "px";
+    overlay.style.transform = "translate(-50%, -50%)";
+    console.log(`[updateRenderOverlayPosition] mpv-bounds: x=${x}, y=${y}, w=${width}, h=${height} | overlay-center: left=${x + width / 2}, top=${y + height / 2}`);
+  }
 }
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
@@ -1051,7 +1270,7 @@ console.log("[BOOT] renderer startup");
   // Initiale Bounds forcieren damit Click-Catcher korrekt positioniert ist
   // sendBounds();
   // Nochmal nach kurzem Delay (Electron Fenster hat sich ggf. noch nicht stabilisiert)
-  // setTimeout(sendBounds, 300);
+  setTimeout(sendBounds, 100);
 
   api.onResize(() => sendBounds());
   window.addEventListener("resize", sendBounds);
@@ -1077,8 +1296,34 @@ console.log("[BOOT] renderer startup");
     }
   } catch {}
   
+  // Wiederherstellungsfunktion mit Retry-Logik
+  const restoreCatScrollHeightDelayed = () => {
+    const catScroll = $("cat-list");
+    const streamsContent = $("streams-content");
+    if (!catScroll || !streamsContent) return;
+    
+    const containerHeight = streamsContent.getBoundingClientRect().height;
+    if (containerHeight > 50) {  // Nur wenn Container echte Höhe hat
+      const savedCatHeightPct = localStorage.getItem("xs_cat_scroll_height_pct");
+      let targetPct = savedCatHeightPct ? +savedCatHeightPct : 25;
+      targetPct = Math.max(25, Math.min(75, targetPct));
+      const newHeight = (containerHeight * targetPct) / 100;
+      catScroll.style.height = newHeight + "px";
+      console.log("[UI] Kategorien-Höhe wiederhergestellt:", targetPct + "%");
+    } else {
+      // Retry in 50ms wenn Container noch nicht sichtbar ist
+      setTimeout(restoreCatScrollHeightDelayed, 50);
+    }
+  };
+  
   initInfoPanelResize();
   initSidebarResize();
+  initCatScrollResize();
+  
+  // Starten Sie die Wiederherstellung nach einem kurzen Delay
+  requestAnimationFrame(() => {
+    setTimeout(restoreCatScrollHeightDelayed, 50);
+  });
 
   api.onPlaying(({ title }) => {
     console.log("[UI] onPlaying:", title);
@@ -1118,28 +1363,30 @@ console.log("[BOOT] renderer startup");
   });
   api.onDebug(msg => debugLog(msg));
 
-  function updateLogToggleButtons() {
-    document.querySelectorAll(".log-toggle").forEach(btn => {
-      btn.textContent = _logPaused ? "▶" : "⏸";
-    });
-  }
-
-  function toggleLogPause() {
-    _logPaused = !_logPaused;
-    updateLogToggleButtons();
-    if (!_logPaused) _refreshCurrentLogPanel();
-  }
-
+  // ── Panel-spezifische Toggle Buttons ──
   document.querySelectorAll(".log-toggle").forEach(btn => {
-    btn.addEventListener("click", toggleLogPause);
+    btn.addEventListener("click", (e) => {
+      const panelKey = e.target.dataset.panel;
+      _logPausedState[panelKey] = !_logPausedState[panelKey];
+      e.target.textContent = _logPausedState[panelKey] ? "▶" : "⏸";
+      if (!_logPausedState[panelKey]) _refreshCurrentLogPanel();
+    });
   });
-  updateLogToggleButtons();
 
+  // ── Panel-spezifische Filter ──
   document.querySelectorAll(".log-search").forEach(input => {
     input.addEventListener("input", (e) => {
-      _logFilter = e.target.value;
-      document.querySelectorAll(".log-search").forEach(i => i.value = _logFilter);
+      const panelKey = e.target.dataset.panel;
+      _logFilterState[panelKey] = e.target.value;
       _refreshCurrentLogPanel();
+    });
+  });
+
+  // ── Panel-spezifische Clear Buttons ──
+  document.querySelectorAll(".log-clear").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      const panelKey = e.target.dataset.panel;
+      clearLogsForPanel(panelKey);
     });
   });
 
@@ -1154,18 +1401,49 @@ console.log("[BOOT] renderer startup");
     if (session && state.windowBounds) {
       api.setWindowBounds(state.windowBounds).catch(() => {});
     }
+    
+    // Auto-Login wenn Standard-Profil vorhanden - Login-Screen wird übersprungen
     if (state.activeProfile) {
-      console.log("[PROFILE] auto login with active profile", state.activeProfile.id);
-      await connectWithProfile(state.activeProfile, 15000, true);
+      console.log("[BOOT] Auto-login mit Standard-Profil:", state.activeProfile.id, "Name:", state.activeProfile.name);
+      const success = await connectWithProfile(state.activeProfile, 15000, true);
+      console.log("[BOOT] connectWithProfile returned:", success);
+      console.log("[BOOT] login-screen.inactive:", !$("login-screen").classList.contains("active"));
+      console.log("[BOOT] player-screen.active:", $("player-screen").classList.contains("active"));
+      if (success) {
+        console.log("[BOOT] ✓ Auto-login erfolgreich - Player-Screen aktiv");
+      } else {
+        console.warn("[BOOT] ✗ Auto-login fehlgeschlagen - zeige Login-Screen");
+        // Falls Auto-Login fehlschlägt: Login-Screen anzeigen
+        $("login-screen").classList.add("active");
+        $("player-screen").classList.remove("active");
+        console.log("[BOOT] Nach Fehler - login-screen.active:", $("login-screen").classList.contains("active"));
+      }
+    } else {
+      console.log("[BOOT] Kein Standard-Profil vorhanden, zeige Login-Screen");
+      // Keine activeProfile: Login-Screen anzeigen (bereits .active von HTML)
+      $("login-screen").classList.add("active");
+      $("player-screen").classList.remove("active");
+      console.log("[BOOT] login-screen.active:", $("login-screen").classList.contains("active"));
     }
   } catch (err) {
     console.error("[PROFILE] loadProfilesFromDisk failed", err);
     $("profile-list").innerHTML = '<div style="font-size:12px;color:var(--text2);font-family:var(--mono);padding:4px 0">Profile konnten nicht geladen werden</div>';
+    $("login-screen").classList.add("active");
+    $("player-screen").classList.remove("active");
   }
   renderProfiles();
 
   // Close-Buttons
-  $("btn-close-sidebar").addEventListener("click", () => setUI("sidebar", false));
+  $("btn-close-sidebar").addEventListener("click", () => {
+    // Wenn OSD deaktiviert: X-Button schließt das Fenster (wie OSD-Close-Button)
+    if (state.ui.osd === false) {
+      api.closeWindow();
+    } else {
+      // Sonst: X-Button klappt Sidebar ein/aus
+      state.ui.sidebarCollapsed = !state.ui.sidebarCollapsed;
+      updateSidebarVisibility();
+    }
+  });
   $("btn-minimize").addEventListener("click", () => api.minimizeWindow());
   $("btn-maximize").addEventListener("click", () => api.maximizeWindow());
   $("btn-close-win").addEventListener("click", () => api.closeWindow());
@@ -1272,9 +1550,16 @@ function withTimeout(promise, ms, message) {
 
 async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
   const label = auto ? "Auto verbinde…" : "Verbinde…";
-  $("btn-connect").disabled = true;
-  $("btn-connect").textContent = label;
-  $("login-error").textContent = "";
+  // Nur DOM-Elemente aktualisieren wenn sie existieren (nicht bei Auto-Mode während Boot)
+  const btnConnect = $("btn-connect");
+  if (btnConnect) {
+    btnConnect.disabled = true;
+    btnConnect.textContent = label;
+  }
+  const loginError = $("login-error");
+  if (loginError) {
+    loginError.textContent = "";
+  }
 
   try {
     console.log("[PROFILE] connectWithProfile", { profileId: profile.id, auto });
@@ -1340,17 +1625,25 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     
     // Window decoration from session
     api.setWindowDecoration(state.windowDecoration).catch(() => {});
-    if (session && state.resumeEnabled) {
-      const mode = session.mode || "live";
-      state.mode = mode;
-      document.querySelectorAll(".nav-pill").forEach(b => b.classList.toggle("active", b.dataset.view === mode));
-      setTimeout(async () => {
-        try {
-          if (mode === "live") await loadLiveChannels();
-          else if (mode === "vod") await loadVOD();
-          else if (mode === "series") await loadSeries();
-          else if (mode === "radio") await loadRadio();
+    
+    // ─────────────────────────────────────────────────────────
+    // IMMER die Kanäle für den aktuellen Mode laden (unabhängig von resumeEnabled)
+    // NUR bei resumeEnabled=true: vorherige Auswahl und Playback wiederherstellen
+    // ─────────────────────────────────────────────────────────
+    const mode = (session && state.resumeEnabled) ? (session.mode || "live") : "live";
+    state.mode = mode;
+    document.querySelectorAll(".nav-pill").forEach(b => b.classList.toggle("active", b.dataset.view === mode));
+    
+    setTimeout(async () => {
+      try {
+        // Schritt 1: Kanäle IMMER laden (unabhängig von resumeEnabled)
+        if (mode === "live") await loadLiveChannels();
+        else if (mode === "vod") await loadVOD();
+        else if (mode === "series") await loadSeries();
+        else if (mode === "radio") await loadRadio();
 
+        // Schritt 2: NUR bei resumeEnabled=true die gespeicherte Kategorie + Stream wiederherstellen
+        if (session && state.resumeEnabled) {
           state.selCat = state.selCatPerMode[mode] || null;
           if (state.selCat) {
             state.filtered = state.channels.filter(c => c.category_id === state.selCat);
@@ -1396,7 +1689,7 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
             }
           }
 
-          if (!resumed && session.lastPlayInfo?.url && state.resumeEnabled) {
+          if (!resumed && session.lastPlayInfo?.url) {
             try {
               if (state.mode === "series" && state.selSeriesId && state.selEpisodeId) {
                 await maybeOpenActiveSeries();
@@ -1415,26 +1708,36 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
             setUI("info", state.ui.info);  // Use current state, not always true!
             if (state.activePanel) switchPanel(state.activePanel);
           } else {
-            // Wenn nicht resumed, trotzdem UI-State aktualisieren (für Konsistenz-Check)
+            // Wenn nicht resumed, trotzdem UI-State aktualisieren (für Konsistenz)
             setUI("info", state.ui.info);
           }
-        } catch (err) {
-          console.error("[LOGIN] resume failed", err);
+        } else {
+          // resumeEnabled=false: Keine Kategorieauswahl, nur Kanalliste anzeigen
+          setUI("info", state.ui.info);
         }
-        // Render Settings menu after login (while panel is still hidden)
-        // This makes checkboxes ready for efficient updates on manual toggles
-        renderSettingsMenu();
-      }, 100);
-    }
+      } catch (err) {
+        console.error("[LOGIN] channel load failed", err);
+      }
+      
+      // Render Settings menu after login (while panel is still hidden)
+      // This makes checkboxes ready for efficient updates on manual toggles
+      renderSettingsMenu();
+    }, 100);
 
     return true;
   } catch (err) {
     console.error("[LOGIN] failed", err);
-    $("login-error").textContent = err.message || (auto ? "Automatische Verbindung fehlgeschlagen" : "Verbindung fehlgeschlagen");
+    const loginError = $("login-error");
+    if (loginError) {
+      loginError.textContent = err.message || (auto ? "Automatische Verbindung fehlgeschlagen" : "Verbindung fehlgeschlagen");
+    }
     return false;
   } finally {
-    $("btn-connect").disabled = false;
-    $("btn-connect").textContent = "Verbinden";
+    const btnConnect = $("btn-connect");
+    if (btnConnect) {
+      btnConnect.disabled = false;
+      btnConnect.textContent = "Verbinden";
+    }
   }
 }
 
@@ -1481,7 +1784,8 @@ async function loadProfilesFromDisk() {
     await api.profilesSetActive(state.activeProfile.id);
   }
 
-  console.log("[PROFILE] loaded", state.profiles.length, "profiles", "active:", state.activeProfile?.id);
+  console.log("[PROFILE] loaded", state.profiles.length, "profiles");
+  console.log("[PROFILE] activeProfile:", state.activeProfile ? `${state.activeProfile.id} (${state.activeProfile.name})` : "NONE");
   renderProfiles();
 
   if (state.activeProfile) {
@@ -1737,6 +2041,8 @@ function updateSettingsCheckboxStates() {
       else if (settingItem.stateKey === "resumeEnabled") shouldBeChecked = state.resumeEnabled;
       else if (settingItem.stateKey === "windowDecoration") shouldBeChecked = state.windowDecoration;
       else if (settingItem.stateKey === "showLogTabs") shouldBeChecked = state.showLogTabs;
+      else if (settingItem.stateKey === "fontScale") shouldBeChecked = state.ui.fontScale;
+      else if (settingItem.stateKey === "iconScale") shouldBeChecked = state.ui.iconScale;
     } else if (settingItem.type === "font-checkbox") {
       shouldBeChecked = Math.abs(state.fontScale - settingItem.scale) < 0.01;
     } else if (settingItem.type === "icon-checkbox") {
@@ -1768,6 +2074,11 @@ function renderSettingsMenu() {
       return '<div style="height:1px;background:var(--bg2);margin:6px 0"></div>';
     }
     
+    // Caption als Sektions-Überschrift rendern
+    if (item.type === "caption") {
+      return `<div style="padding:10px 0 6px 0;font-size:14px;font-family:var(--mono);color:var(--text2);letter-spacing:0.06em;text-transform:uppercase;font-weight:500">${item.label}</div>`;
+    }
+    
     // Bestimmen Sie, ob der Menüpunkt aktiv ist
     let isActive = false;
     if (item.type === "checkbox") {
@@ -1779,9 +2090,13 @@ function renderSettingsMenu() {
       else if (item.stateKey === "windowDecoration") isActive = state.windowDecoration;
       else if (item.stateKey === "showLogTabs") isActive = state.showLogTabs;
     } else if (item.type === "font-checkbox") {
-      isActive = Math.abs(state.fontScale - item.scale) < 0.01;
+      const diff = Math.abs(state.fontScale - item.scale);
+      isActive = diff < 0.01;
+      console.log(`[renderSettingsMenu] font-checkbox: id=${item.id}, state.fontScale=${state.fontScale}, item.scale=${item.scale}, diff=${diff.toFixed(4)}, isActive=${isActive}`);
     } else if (item.type === "icon-checkbox") {
-      isActive = Math.abs(state.imageScale - item.scale) < 0.01;
+      const diff = Math.abs(state.imageScale - item.scale);
+      isActive = diff < 0.01;
+      console.log(`[renderSettingsMenu] icon-checkbox: id=${item.id}, state.imageScale=${state.imageScale}, item.scale=${item.scale}, diff=${diff.toFixed(4)}, isActive=${isActive}`);
     }
     
     if (item.type === "checkbox" || item.type === "font-checkbox" || item.type === "icon-checkbox") {
@@ -3681,75 +3996,101 @@ function parseCodecInfo(info) {
 // ── mpv-Log: mpv stderr/stdout direkt ins Panel (wie epgLog/rLog) ────────────
 
 function _refreshMpvLog() {
-  if (_logPaused) return;
   const container = $("panel-log-content");
   if (!container) return;
   let entries = _mpvLogBuffer;
-  if (_logFilter.trim()) {
-    const q = _logFilter.trim().toLowerCase();
+  const panelKey = "log";
+  if (_logFilterState[panelKey]?.trim()) {
+    const q = _logFilterState[panelKey].trim().toLowerCase();
     entries = entries.filter(l => l.toLowerCase().includes(q));
   }
   container.innerHTML = entries.map(line => `<div>${_escapeHtml(line)}</div>`).join("");
-  container.scrollTop = container.scrollHeight;
+  if (!_logPausedState[panelKey]) container.scrollTop = container.scrollHeight;
 }
 
 function _refreshRendererLog() {
-  if (_logPaused) return;
   const container = $("panel-renderer-log-content");
   if (!container) return;
   let entries = _rendererLogBuffer;
-  if (_logFilter.trim()) {
-    const q = _logFilter.trim().toLowerCase();
+  const panelKey = "renderer-log";
+  if (_logFilterState[panelKey]?.trim()) {
+    const q = _logFilterState[panelKey].trim().toLowerCase();
     entries = entries.filter(l => l.toLowerCase().includes(q));
   }
   container.innerHTML = entries.map(line => `<div>${_escapeHtml(line)}</div>`).join("");
-  container.scrollTop = container.scrollHeight;
+  if (!_logPausedState[panelKey]) container.scrollTop = container.scrollHeight;
 }
 
 function _refreshEpgLog() {
-  if (_logPaused) return;
   const container = $("panel-epg-log-content");
   if (!container) return;
   let entries = _epgLogBuffer;
-  if (_logFilter.trim()) {
-    const q = _logFilter.trim().toLowerCase();
+  const panelKey = "epg-log";
+  if (_logFilterState[panelKey]?.trim()) {
+    const q = _logFilterState[panelKey].trim().toLowerCase();
     entries = entries.filter(l => l.toLowerCase().includes(q));
   }
   container.innerHTML = entries.map(line => `<div>${_escapeHtml(line)}</div>`).join("");
-  container.scrollTop = container.scrollHeight;
+  if (!_logPausedState[panelKey]) container.scrollTop = container.scrollHeight;
 }
 
 function _refreshEpgExtendedLog() {
-  if (_logPaused) return;
   const container = $("panel-epg-extended-log-content");
   if (!container) return;
   let entries = _epgExtendedLogBuffer;
-  if (_logFilter.trim()) {
-    const q = _logFilter.trim().toLowerCase();
+  const panelKey = "epg-extended-log";
+  if (_logFilterState[panelKey]?.trim()) {
+    const q = _logFilterState[panelKey].trim().toLowerCase();
     entries = entries.filter(l => l.toLowerCase().includes(q));
   }
   container.innerHTML = entries.map(line => `<div>${_escapeHtml(line)}</div>`).join("");
-  container.scrollTop = container.scrollHeight;
+  if (!_logPausedState[panelKey]) container.scrollTop = container.scrollHeight;
 }
 
 function _refreshDebugLog() {
-  if (_logPaused) return;
   const container = $("panel-debug-log-content");
   if (!container) return;
   let entries = _debugLogBuffer;
-  if (_logFilter.trim()) {
-    const q = _logFilter.trim().toLowerCase();
+  const panelKey = "debug-log";
+  if (_logFilterState[panelKey]?.trim()) {
+    const q = _logFilterState[panelKey].trim().toLowerCase();
     entries = entries.filter(l => l.toLowerCase().includes(q));
   }
   container.innerHTML = entries.map(line => `<div>${_escapeHtml(line)}</div>`).join("");
-  container.scrollTop = container.scrollHeight;
+  if (!_logPausedState[panelKey]) container.scrollTop = container.scrollHeight;
 }
 
 function _refreshCurrentLogPanel() {
   if (state.activePanel === "log") _refreshMpvLog();
   else if (state.activePanel === "renderer-log") _refreshRendererLog();
   else if (state.activePanel === "epg-log") _refreshEpgLog();
+  else if (state.activePanel === "epg-extended-log") _refreshEpgExtendedLog();
   else if (state.activePanel === "debug-log") _refreshDebugLog();
+}
+
+function clearLogsForPanel(panelKey) {
+  switch (panelKey) {
+    case "log":
+      _mpvLogBuffer.length = 0;
+      _refreshMpvLog();
+      break;
+    case "renderer-log":
+      _rendererLogBuffer.length = 0;
+      _refreshRendererLog();
+      break;
+    case "epg-log":
+      _epgLogBuffer.length = 0;
+      _refreshEpgLog();
+      break;
+    case "epg-extended-log":
+      _epgExtendedLogBuffer.length = 0;
+      _refreshEpgExtendedLog();
+      break;
+    case "debug-log":
+      _debugLogBuffer.length = 0;
+      _refreshDebugLog();
+      break;
+  }
 }
 
 function mpvLog(msg) {
@@ -3758,7 +4099,7 @@ function mpvLog(msg) {
   _mpvLogBuffer.push(line);
   if (_mpvLogBuffer.length > 1000) _mpvLogBuffer.shift();
 
-  if (!_logPaused) _refreshMpvLog();
+  if (!_logPausedState["log"]) _refreshMpvLog();
 
   // Status Updates
   if (msg.match(/(http.*404|404 Not Found)/i)) {
@@ -3780,7 +4121,7 @@ function debugLog(msg) {
   const line = `[${_ts()}] ${trimmed}`;
   _debugLogBuffer.push(line);
   if (_debugLogBuffer.length > 1000) _debugLogBuffer.shift();
-  if (state.activePanel === "debug-log") _refreshDebugLog();
+  if (state.activePanel === "debug-log" && !_logPausedState["debug-log"]) _refreshDebugLog();
 }
 
 
@@ -3795,10 +4136,10 @@ function epgLog(msg) {
   if (msg.startsWith("[LOAD-")) {
     _epgExtendedLogBuffer.push(line);
     if (_epgExtendedLogBuffer.length > 500) _epgExtendedLogBuffer.shift();
-    if (state.activePanel === "epg-extended-log") _refreshEpgExtendedLog();
+    if (state.activePanel === "epg-extended-log" && !_logPausedState["epg-extended-log"]) _refreshEpgExtendedLog();
   }
   
-  if (state.activePanel === "epg-log") _refreshEpgLog();
+  if (state.activePanel === "epg-log" && !_logPausedState["epg-log"]) _refreshEpgLog();
 }
 
 function loadingHTML(text) {

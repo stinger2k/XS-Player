@@ -106,8 +106,9 @@
         <button class="nav-pill" data-view="vod">VOD</button>
         <button class="nav-pill" data-view="series">Serien</button>
         <button class="nav-pill" data-view="radio">Radio</button>
-        <button class="nav-pill" data-view="settings">⚙ Einstellungen</button>
+        <button class="nav-pill" data-view="settings">⚙</button>
       </div>
+      <button class="btn-icon" id="btn-switch-profile" title="Profil wechseln">⇄</button>
       <button class="btn-icon" id="btn-close-sidebar" title="Schließen">✕</button>
     </div>
     <div class="search-bar">
@@ -117,6 +118,7 @@
     <!-- Stream-Content (Kategorien + Kanäle) -->
     <div id="streams-content" class="streams-content">
       <div class="cat-scroll" id="cat-list"></div>
+      <div class="cat-scroll-resize-handle" id="cat-scroll-resize-handle"></div>
       <div class="channel-scroll" id="ch-list"></div>
     </div>
     
@@ -135,7 +137,6 @@
       <button class="ptab log-tab" data-panel="epg-extended-log">EPG-Log-erw.</button>
       <button class="ptab log-tab" data-panel="log">mpv-Log</button>
       <button class="ptab log-tab" data-panel="debug-log">Debug-Log</button>
-      <button id="btn-switch-profile" class="osd-btn" title="Profil wechseln">⇄</button>
       <span id="panel-toggle-icon" class="panel-toggle-icon">▲</span>
     </div>
   </div>
@@ -160,36 +161,41 @@
     </div>
     <div class="panel-body hidden log-panel" id="panel-renderer-log">
       <div class="log-toprow">
-        <button type="button" class="log-toggle log-btn" title="Pause/Weiter">⏸</button>
-        <input type="text" id="renderer-log-search" class="log-search" placeholder="Log filtern..." />
+        <button type="button" class="log-toggle log-btn" data-panel="renderer-log" title="Pause/Weiter">⏸</button>
+        <button type="button" class="log-clear log-btn" data-panel="renderer-log" title="Log löschen">🗑</button>
+        <input type="text" id="renderer-log-search" class="log-search" data-panel="renderer-log" placeholder="Log filtern..." />
       </div>
       <div id="panel-renderer-log-content" class="log-content"></div>
     </div>
     <div class="panel-body hidden log-panel" id="panel-epg-log">
       <div class="log-toprow">
-        <button type="button" class="log-toggle log-btn" title="Pause/Weiter">⏸</button>
-        <input type="text" id="epg-log-search" class="log-search" placeholder="Log filtern..." />
+        <button type="button" class="log-toggle log-btn" data-panel="epg-log" title="Pause/Weiter">⏸</button>
+        <button type="button" class="log-clear log-btn" data-panel="epg-log" title="Log löschen">🗑</button>
+        <input type="text" id="epg-log-search" class="log-search" data-panel="epg-log" placeholder="Log filtern..." />
       </div>
       <div id="panel-epg-log-content" class="log-content"></div>
     </div>
     <div class="panel-body hidden log-panel" id="panel-epg-extended-log">
       <div class="log-toprow">
-        <button type="button" class="log-toggle log-btn" title="Pause/Weiter">⏸</button>
-        <input type="text" id="epg-extended-log-search" class="log-search" placeholder="Auslesefunktion filtern..." />
+        <button type="button" class="log-toggle log-btn" data-panel="epg-extended-log" title="Pause/Weiter">⏸</button>
+        <button type="button" class="log-clear log-btn" data-panel="epg-extended-log" title="Log löschen">🗑</button>
+        <input type="text" id="epg-extended-log-search" class="log-search" data-panel="epg-extended-log" placeholder="Auslesefunktion filtern..." />
       </div>
       <div id="panel-epg-extended-log-content" class="log-content"></div>
     </div>
     <div class="panel-body hidden log-panel" id="panel-log">
       <div class="log-toprow">
-        <button type="button" id="mpv-log-toggle" class="log-toggle log-btn" title="Pause/Weiter">⏸</button>
-        <input type="text" id="mpv-log-search" class="log-search" placeholder="Log filtern..." />
+        <button type="button" id="mpv-log-toggle" class="log-toggle log-btn" data-panel="log" title="Pause/Weiter">⏸</button>
+        <button type="button" class="log-clear log-btn" data-panel="log" title="Log löschen">🗑</button>
+        <input type="text" id="mpv-log-search" class="log-search" data-panel="log" placeholder="Log filtern..." />
       </div>
       <pre id="panel-log-content" class="log-content"></pre>
     </div>
     <div class="panel-body hidden log-panel" id="panel-debug-log">
       <div class="log-toprow">
-        <button type="button" class="log-toggle log-btn" title="Pause/Weiter">⏸</button>
-        <input type="text" id="debug-log-search" class="log-search" placeholder="Debug filtern..." />
+        <button type="button" class="log-toggle log-btn" data-panel="debug-log" title="Pause/Weiter">⏸</button>
+        <button type="button" class="log-clear log-btn" data-panel="debug-log" title="Log löschen">🗑</button>
+        <input type="text" id="debug-log-search" class="log-search" data-panel="debug-log" placeholder="Debug filtern..." />
       </div>
       <div id="panel-debug-log-content" class="log-content"></div>
     </div>

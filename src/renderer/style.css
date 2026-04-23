@@ -179,9 +179,16 @@ input, textarea, select, button {
 
 /* Overlay wenn kein Stream */
 .player-overlay {
-  position: absolute; inset: 0; z-index: 1;
+  position: fixed;
+  z-index: 110;
   display: flex; align-items: center; justify-content: center;
   background: var(--bg0); transition: opacity 0.3s;
+  /* Position wird dynamisch durch updateOverlayPosition() gesetzt */
+  inset: auto;
+  min-width: 200px;
+  min-height: 150px;
+  padding: 20px;
+  border-radius: 8px;
 }
 .player-overlay.hidden { opacity: 0; pointer-events: none; }
 .overlay-inner { text-align: center; }
@@ -262,13 +269,17 @@ body.window-decoration-off .resize-handles {
 
 /* ── Sidebar: links, schiebt sich rein/raus ── */
 .sidebar {
-  position: absolute; top: var(--osd-h); left: 0; bottom: 0; z-index: 130;
+  position: absolute; top: 0; left: 0; bottom: 0; z-index: 130;
   width: var(--sidebar-w);
   background: var(--ui-bg); backdrop-filter: var(--ui-blur);
   border-right: 0.5px solid var(--border);
   display: flex; flex-direction: column; overflow: hidden;
   transform: translateX(0);
   transition: transform var(--sidebar-transition);
+}
+/* Sidebar soll nach unten rücken wenn OSD sichtbar */
+.sidebar.osd-visible {
+  top: var(--osd-h);
 }
 .sidebar.hidden {
   transform: translateX(calc(-1 * var(--sidebar-w)));
@@ -301,6 +312,21 @@ body.window-decoration-off .resize-handles {
 }
 .nav-pill.active { background: rgba(79,142,247,0.15); color: var(--acc); border-color: rgba(79,142,247,0.3); }
 .nav-pill:hover:not(.active) { background: var(--bg3); color: var(--text0); }
+
+/* ── Settings Button: Größer & Visuell separiert ── */
+.nav-pill[data-view="settings"] {
+  margin-left: auto;  /* Nach rechts rücken */
+  background: var(--bg3); border: 0.5px solid var(--border2);
+  border-radius: 4px; color: var(--text0); font-size: 18px;
+  width: 28px; height: 28px; cursor: pointer; display: flex;
+  align-items: center; justify-content: center;
+  transition: background 0.1s; flex-shrink: 0;
+}
+.nav-pill[data-view="settings"]:hover { background: var(--bg4); color: var(--text0); }
+.nav-pill[data-view="settings"].active {
+  background: rgba(79,142,247,0.15); border-color: rgba(79,142,247,0.4);
+  /* color: var(--green); */  /* Auffällige Farbe für aktiven Zustand */
+}
 .search-bar { padding: 8px 10px; border-bottom: 0.5px solid var(--border); flex-shrink: 0; }
 .search-bar input {
   width: 100%; background: rgba(255,255,255,0.05);
@@ -309,12 +335,30 @@ body.window-decoration-off .resize-handles {
 }
 .search-bar input:focus { border-color: var(--acc); }
 .cat-scroll {
-  max-height: 160px; overflow-y: auto; flex-shrink: 0;
+  overflow-y: auto; flex-shrink: 0;
   border-bottom: 0.5px solid var(--border);
+  /* JS steuert durch style.height - kein min-height um Konflikte zu vermeiden */
 }
 .cat-scroll::-webkit-scrollbar { width: 3px; }
 .cat-scroll::-webkit-scrollbar-thumb { background: var(--bg4); }
-.channel-scroll { flex: 1; overflow-y: auto; }
+
+/* ── Resize-Handle zwischen Kategorien und Kanäle ── */
+.cat-scroll-resize-handle {
+  height: 4px;
+  background: transparent;
+  cursor: ns-resize;
+  transition: background-color 0.15s ease;
+  z-index: 10;
+  flex-shrink: 0;
+}
+.cat-scroll-resize-handle:hover {
+  background-color: rgba(79, 142, 247, 0.4);
+}
+
+.channel-scroll { 
+  flex: 1; overflow-y: auto; 
+  /* JS steuert Größe durch Resize - flex: 1 ist CSS-Fallback */
+}
 .channel-scroll::-webkit-scrollbar { width: 3px; }
 .channel-scroll::-webkit-scrollbar-thumb { background: var(--bg4); }
 
@@ -430,6 +474,7 @@ body.window-decoration-off .resize-handles {
 }
 
 .settings-menu {
+  margin-left: 3%;
   padding: 12px 0; display: flex; flex-direction: column;
 }
 
@@ -442,13 +487,13 @@ body.window-decoration-off .resize-handles {
 .ch-icon-img {
   width: calc(26px * var(--image-scale)); height: calc(26px * var(--image-scale)); 
   border-radius: 4px; object-fit: contain;
-  flex-shrink: 0; background: rgba(255,255,255,0.04);
+  flex-shrink: 0; background: transparent;
 }
 
 .vod-icon-img {
   width: calc(72px * var(--image-scale)); height: calc(104px * var(--image-scale)); 
   border-radius: 6px; object-fit: cover;
-  flex-shrink: 0; background: rgba(255,255,255,0.04);
+  flex-shrink: 0; background: transparent;
 }
 
 .vod-icon {
@@ -465,7 +510,11 @@ body.window-decoration-off .resize-handles {
   background: var(--ui-bg); backdrop-filter: var(--ui-blur);
   border-top: 0.5px solid var(--border);
   cursor: pointer;
-  transition: left var(--sidebar-transition);
+  transition: left var(--sidebar-transition), bottom 0.08s ease;
+}
+/* Tab-Leiste nach unten wenn Controls versteckt */
+.panel-tab-bar.controls-hidden {
+  bottom: 0;
 }
 .panel-tab-bar.sidebar-open { left: var(--sidebar-w); }
 .panel-tab-bar.hidden { display: none !important; }
@@ -493,8 +542,12 @@ body.window-decoration-off .resize-handles {
   border-top: 0.5px solid var(--border);
   display: flex; flex-direction: column;
   transform: translateY(110%);
-  transition: transform 0.08s ease, left var(--sidebar-transition);
+  transition: transform 0.08s ease, left var(--sidebar-transition), bottom 0.08s ease;
   padding-top: 6px;
+}
+/* Info-Panel nach unten bis Fensterrand wenn Controls versteckt */
+.info-panel.controls-hidden {
+  bottom: var(--tab-h);
 }
 .info-panel.open         { transform: translateY(0); }
 .info-panel.hidden       { display: none !important; }
@@ -521,11 +574,15 @@ body.window-decoration-off .resize-handles {
 
 /* ── Preloader Overlay ────────────────────────────────────────────────── */
 .render-overlay {
-  position: absolute; inset: 0; z-index: 120;
+  position: fixed; z-index: 120;
   display: flex; align-items: center; justify-content: center;
   background: rgba(0,0,0,0.1);
   pointer-events: none;
   backdrop-filter: none;
+  /* Position wird dynamisch durch updateRenderOverlayPosition() gesetzt */
+  inset: auto;
+  min-width: 80px;
+  min-height: 80px;
 }
 .render-overlay.hidden { display: none; }
 
