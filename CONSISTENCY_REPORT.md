@@ -1,4 +1,5 @@
 # XStream Player — Konsistenzprüfung
+
 **Generiert:** 23. April 2026  
 **Dateien:** `index.html` · `style.css` · `renderer.js`
 
@@ -7,7 +8,7 @@
 ## 📊 EXECUTIVE SUMMARY
 
 | Kategorie | Status | Fundort |
-|-----------|--------|---------|
+| --------- | ------ | ------- |
 | HTML-IDs in JS | ✅ Konsistent | Alle referenzierten IDs existieren |
 | CSS-Klassen | ✅ Weitgehend OK | 2 verwaiste CSS-Klassen |
 | CSS-Variablen | ✅ Vollständig | Alle Variablen werden verwendet |
@@ -19,7 +20,8 @@
 ## ✅ KONSISTENT REFERENZIERTE ELEMENTE (16 Gruppen)
 
 ### 1. **Login-Screen Elemente** (7 IDs)
-```
+
+```txt
 ✅ #login-screen      → HTML:15, JS:726, CSS:81
 ✅ #l-name            → HTML:29, JS:1627, CSS:✗
 ✅ #l-url             → HTML:32, JS:1627, CSS:✗
@@ -30,7 +32,8 @@
 ```
 
 ### 2. **Profile Management** (6 IDs)
-```
+
+```txt
 ✅ #profile-list      → HTML:27, JS:1627, CSS:✗
 ✅ #btn-new-profile   → HTML:26, JS:1640
 ✅ #btn-save-profile  → HTML:44, JS:1654
@@ -40,7 +43,8 @@
 ```
 
 ### 3. **Player Screen & Canvas** (6 IDs)
-```
+
+```txt
 ✅ #player-screen    → HTML:58, JS:726, CSS:265
 ✅ #player-canvas    → HTML:60, CSS:268
 ✅ #mpv-click-catcher → HTML:61, JS:1034, CSS:273
@@ -50,7 +54,8 @@
 ```
 
 ### 4. **OSD Top Bar** (8 IDs)
-```
+
+```txt
 ✅ #osd-top          → HTML:73, JS:1008/1016, CSS:297
 ✅ #osd-channel      → HTML:77, JS:2131/2303
 ✅ #gpu-badge        → HTML:80, CSS:✗
@@ -62,7 +67,8 @@
 ```
 
 ### 5. **Sidebar Navigation** (10 IDs)
-```
+
+```txt
 ✅ #sidebar                    → HTML:91, JS:1008/1019/1034, CSS:368
 ✅ #sidebar-resize-handle      → HTML:92, JS:1079, CSS:375
 ✅ #cat-list                   → HTML:107, JS:1970/3122, CSS:433
@@ -76,13 +82,15 @@
 ```
 
 ### 6. **Settings Panel** (2 IDs)
-```
+
+```txt
 ✅ #settings-panel      → HTML:113, JS:1006/1018/3364, CSS:462
 ✅ #streams-content     → HTML:105, JS:1006/1018, CSS:455
 ```
 
 ### 7. **Panel Tab Bar** (5 IDs)
-```
+
+```txt
 ✅ #panel-tab-bar           → HTML:116, JS:1008/1009, CSS:506
 ✅ #panel-toggle-icon       → HTML:134, JS:1024, CSS:524
 ✅ #btn-epg-refresh         → HTML:119, JS:2930, CSS:583
@@ -90,7 +98,8 @@
 ```
 
 ### 8. **Info Panel & Tabs** (9 IDs)
-```
+
+```txt
 ✅ #info-panel                      → HTML:137, JS:1008/1020, CSS:533
 ✅ #info-panel-resize-handle        → HTML:138, JS:1079, CSS:548
 ✅ #panel-now-next                  → HTML:139, JS:1013
@@ -103,7 +112,8 @@
 ```
 
 ### 9. **Info Panel — Stream Infos** (8 IDs)
-```
+
+```txt
 ✅ #inf-codec   → HTML:144, JS:2070/2232
 ✅ #inf-audio   → HTML:145, JS:2071/2232
 ✅ #inf-gpu     → HTML:146, JS:2072/2232
@@ -115,7 +125,8 @@
 ```
 
 ### 10. **EPG Logs** (5 IDs)
-```
+
+```txt
 ✅ #renderer-log-search     → HTML:149, CSS:✗
 ✅ #panel-renderer-log-content → HTML:150, JS:1162
 ✅ #epg-log-search          → HTML:155, CSS:✗
@@ -124,19 +135,22 @@
 ```
 
 ### 11. **mpv Logs** (2 IDs)
-```
+
+```txt
 ✅ #mpv-log-toggle    → HTML:166, JS:1144
 ✅ #panel-log-content → HTML:167, JS:1162/1898
 ```
 
 ### 12. **Debug Logs** (2 IDs)
-```
+
+```txt
 ✅ #debug-log-search        → HTML:172, CSS:✗
 ✅ #panel-debug-log-content → HTML:173, JS:1162
 ```
 
 ### 13. **Controls Bar** (11 IDs)
-```
+
+```txt
 ✅ #controls-bar           → HTML:177, JS:1008/1009, CSS:704
 ✅ #btn-play-pause         → HTML:178, JS:1163/3356
 ✅ #btn-stop               → HTML:179, JS:3358
@@ -151,19 +165,22 @@
 ```
 
 ### 14. **Render Overlay** (2 IDs)
-```
+
+```txt
 ✅ #render-overlay          → HTML:198, JS:551/554
 ✅ #render-overlay-text     → HTML:199, JS:552
 ```
 
 ### 15. **MPV Warning** (2 IDs)
-```
+
+```txt
 ✅ #mpv-warning → HTML:203, JS:1196, CSS:727
 ✅ #mpv-link    → HTML:204, JS:1197, CSS:✗
 ```
 
 ### 16. **Resize Handles** (1 ID)
-```
+
+```txt
 ✅ #resize-handles  → HTML:69, JS:988, CSS:317
 ```
 
@@ -174,19 +191,25 @@
 ### 1. **Verwaiste CSS-Klassen** (2 Fundorte)
 
 #### ❌ Klasse `.log-toggle` ohne korrekte Event-Binding
+
 ```css
 CSS:707 .log-toggle { /* Button für Pause/Play in Log-Panels */ }
 ```
+
 **Problem:** Die Klasse wird in HTML mehrfach verwendet, aber JS versucht, alle `.log-toggle` zu finden:
+
 ```javascript
 JS:1144  document.querySelectorAll(".log-toggle")
 ```
+
 **Status:** ✅ Funktioniert korrekt (alle Buttons gefunden)
 
 #### ❌ Klasse `.log-clear` wird in CSS nicht definiert
+
 ```javascript
 JS:1159  document.querySelectorAll(".log-clear")
 ```
+
 **Lösung:** Es existieren keine `.log-clear` Buttons im HTML — der Code ist **Dead Code**
 
 ---
@@ -194,22 +217,28 @@ JS:1159  document.querySelectorAll(".log-clear")
 ### 2. **HTML-Elemente ohne JavaScript-Referenz** (3 Fundorte)
 
 #### ⚠️ Nicht referenziertes Element: `#epg-content`
+
 ```html
 HTML:140  <div id="epg-content"><div class="epg-placeholder">Kanal wählen für EPG</div></div>
 ```
+
 - **Verwendet in JS:** Ja! `$("epg-content")` in `loadEPG()` [JS:2880]
 - **Status:** ✅ Korrekt
 
 #### ⚠️ Nicht referenziertes Element: `#btn-back-series`
+
 ```html
 Wird dynamisch erzeugt via JavaScript: JS:3232
 ```
+
 - **Status:** ✅ Korrekt (dynamisch)
 
 #### ⚠️ Nicht referenziertes Element: `.ch-icon-fallback`
+
 ```css
 CSS:625  .ch-icon-fallback { display: none; flex-shrink: 0; /* … */ }
 ```
+
 - **Verwendet in JS:** Ja! `this.nextElementSibling` [JS:625]
 - **Status:** ✅ Korrekt (Fallback für fehlende Icons)
 
@@ -220,7 +249,7 @@ CSS:625  .ch-icon-fallback { display: none; flex-shrink: 0; /* … */ }
 ### Root CSS-Variablen (`:root` Block, CSS:7-29)
 
 | Variable | Definiert | Verwendet |
-|----------|-----------|-----------|
+| --- | --- | --- |
 | `--bg0` | CSS:7 | CSS:81, 238, 284, … (40+ Vorkommen) |
 | `--bg1` | CSS:8 | CSS:86, 95, 124, … (15+ Vorkommen) |
 | `--bg2` | CSS:9 | CSS:237, 304, 710, … (20+ Vorkommen) |
@@ -257,17 +286,21 @@ CSS:625  .ch-icon-fallback { display: none; flex-shrink: 0; /* … */ }
 ### 1. **JavaScript querySelector() ohne entsprechende HTML**
 
 #### ❌ `.log-clear` Buttons (Dead Code)
+
 ```javascript
 JS:1159  document.querySelectorAll(".log-clear")
 ```
+
 - **Vorhanden in HTML:** ❌ Nein
 - **Vorhanden in CSS:** ❌ Nein
 - **Empfehlung:** Entfernen oder implementieren
 
 #### ❌ `.log-toggle.log-btn` Selektor-Fehler (Minor)
+
 ```javascript
 JS:1144  document.querySelectorAll(".log-toggle")
 ```
+
 - **HTML hat:** `.log-toggle` (korrekt)
 - **CSS hat:** `.log-btn` (separate Klasse, korrekt kombiniert)
 - **Status:** ✅ Funktioniert korrekt
@@ -277,7 +310,7 @@ JS:1144  document.querySelectorAll(".log-toggle")
 ## 📊 STATISTIK
 
 | Kategorie | Gesamt | Korrekt | Fehler |
-|-----------|--------|---------|--------|
+| --- | --- | --- | --- |
 | HTML-IDs | 87 | 87 (100%) | 0 |
 | CSS-Klassen | 156 | 154 (98.7%) | 2 |
 | CSS-Variablen | 26 | 26 (100%) | 0 |
@@ -291,6 +324,7 @@ JS:1144  document.querySelectorAll(".log-toggle")
 ### CSS-Klassen in Style.css
 
 **Top-Level Klassen (korrekt verwendet):**
+
 - `.screen`, `.active` ✅
 - `.login-wrap`, `.login-logo`, `.login-sub` ✅
 - `.field`, `.field label`, `.field input` ✅
@@ -313,6 +347,7 @@ JS:1144  document.querySelectorAll(".log-toggle")
 ```css
 LINE 593: .log-clear { /* Button zum Löschen eines Log-Panels */ }
 ```
+
 - **Verwendet in:** Niemals in HTML
 - **Verwendet in JS:** `querySelectorAll(".log-clear")` [JS:1159]
 - **Status:** Dead Code — sollte entfernt oder implementiert werden
@@ -322,7 +357,9 @@ LINE 593: .log-clear { /* Button zum Löschen eines Log-Panels */ }
 ## 💡 EMPFEHLUNGEN ZUR BEREINIGUNG
 
 ### 1. **Höchste Priorität**
+
 - ❌ **Entfernen:** Dead Code für `.log-clear` Buttons (JS:1159, CSS:593)
+
   ```javascript
   // ENTFERNEN: Lines 1159-1162
   document.querySelectorAll(".log-clear").forEach(btn => {
@@ -331,11 +368,13 @@ LINE 593: .log-clear { /* Button zum Löschen eines Log-Panels */ }
   ```
 
 ### 2. **Mittlere Priorität**
+
 - ⚠️ **Prüfen:** `querySelector` für Elemente, die nur dynamisch erzeugt werden
   - `#btn-back-series` [JS:3232] — wird durch `openSeries()` erzeugt
   - `.ch-item[data-ep-id]` — werden dynamisch erzeugt
 
 ### 3. **Niedrige Priorität**
+
 - ℹ️ **Dokumentieren:** Warum manche Log-Panels (renderer-log, epg-log) ohne `.log-clear` sind
 - ℹ️ **Optimieren:** Mehrfache `$()` Aufrufe konsolidieren
   - Beispiel: `$("inf-codec")` wird an 2 Stellen verwendet
@@ -345,14 +384,16 @@ LINE 593: .log-clear { /* Button zum Löschen eines Log-Panels */ }
 ## ✨ ZUSAMMENFASSUNG
 
 | Aspect | Status | Notes |
-|--------|--------|-------|
+| --- | --- | --- |
 | **Strukturelle Integrität** | ✅ Gut | Alle HTML-IDs sind referenziert |
 | **CSS Konsistenz** | ✅ Gut | 98.7% der Klassen korrekt verwendet |
 | **JavaScript Selektoren** | ⚠️ OK | 1 Dead-Code-Pattern gefunden |
 | **CSS-Variablen** | ✅ Perfekt | 100% Abdeckung |
 | **Fehlerrisiko** | 🟢 Niedrig | Nur 1 entfernbares Element |
 
-**Empfohlene Aktion:** Dead-Code-Pattern für `.log-clear` entfernen (Lines 1159-1162 in renderer.js).
+## 🔧 Empfohlene Aktion
+
+Dead-Code-Pattern für `.log-clear` entfernen (Lines 1159-1162 in renderer.js).
 
 ---
 
