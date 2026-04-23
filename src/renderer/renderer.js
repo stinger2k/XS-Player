@@ -835,7 +835,7 @@ function initInfoPanelResize() {
     boundsUpdateTimer = setTimeout(() => {
       sendBounds();
       boundsUpdateTimer = null;
-    }, 2);
+    }, 20);
   };
 
   const onMouseUp = () => {
@@ -888,7 +888,7 @@ function initSidebarResize() {
     boundsUpdateTimer = setTimeout(() => {
       sendBounds();
       boundsUpdateTimer = null;
-    }, 50);
+    }, 20);
   };
 
   const onMouseUp = () => {
@@ -948,7 +948,7 @@ function initCatScrollResize() {
     boundsUpdateTimer = setTimeout(() => {
       sendBounds();
       boundsUpdateTimer = null;
-    }, 5);
+    }, 20);
   };
 
   const onMouseUp = () => {
@@ -1037,7 +1037,7 @@ function setUI(key, visible) {
       }
       // Bounds nach CSS-Transition (0.08s = 80ms)
       console.log(`[setUI-info] Scheduling sendBounds after 80ms`);
-      setTimeout(sendBounds, 80);
+      //setTimeout(sendBounds, 80);
     } else {
       console.log(`[setUI-info] Closing info panel`);
       panel.classList.remove("open", "controls-hidden");
@@ -1111,7 +1111,7 @@ if (mpvClickCatcher) {
 // OSD im Vollbild beibehalten — Bounds nach Fullscreen-Wechsel neu berechnen
 document.addEventListener("fullscreenchange", () => {
   console.log("[UI] fullscreenchange");
-  setTimeout(sendBounds, 1);
+  setTimeout(sendBounds, 3);
 });
 
 // Alt+F5: Sidebar Toggle wenn inaktiv (Zugang für Nutzer mit versteckter Sidebar)
@@ -2654,7 +2654,12 @@ async function selectChannel(ch) {
   const url=state.client.liveUrl(ch.stream_id);
   state.lastPlayInfo = { url, title: ch.name };
   console.log("[SELECT] channel:", ch.name);
+  // Setze state.playing für 100ms um zu verhindern dass maybePlaySelectedItem()
+  // den gleichen Channel sofort nochmal aufruft (Bug: Doppel-play())
+  const wasPlaying = state.playing;
+  state.playing = true;
   queuePlay(url, ch.name);
+  setTimeout(() => { state.playing = wasPlaying; }, 100);
 }
 
 // ── EPG ───────────────────────────────────────────────────────────────────────

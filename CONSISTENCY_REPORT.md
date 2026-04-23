@@ -397,4 +397,4 @@ Dead-Code-Pattern für `.log-clear` entfernen (Lines 1159-1162 in renderer.js).
 
 ---
 
-**Ende des Reports**
+**Ende des Reports**  
