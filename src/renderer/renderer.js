@@ -1424,6 +1424,8 @@ console.log("[BOOT] renderer startup");
         // Falls Auto-Login fehlschlägt: Login-Screen anzeigen
         $("login-screen").classList.add("active");
         $("player-screen").classList.remove("active");
+        // Bounds aktualisieren für korrekte Layout-Berechnung
+        setTimeout(sendBounds, 50);
         console.log("[BOOT] Nach Fehler - login-screen.active:", $("login-screen").classList.contains("active"));
       }
     } else {
@@ -1431,6 +1433,8 @@ console.log("[BOOT] renderer startup");
       // Keine activeProfile: Login-Screen anzeigen (bereits .active von HTML)
       $("login-screen").classList.add("active");
       $("player-screen").classList.remove("active");
+      // Bounds aktualisieren für korrekte Layout-Berechnung
+      setTimeout(sendBounds, 50);
       console.log("[BOOT] login-screen.active:", $("login-screen").classList.contains("active"));
     }
   } catch (err) {
@@ -1438,6 +1442,8 @@ console.log("[BOOT] renderer startup");
     $("profile-list").innerHTML = '<div style="font-size:12px;color:var(--text2);font-family:var(--mono);padding:4px 0">Profile konnten nicht geladen werden</div>';
     $("login-screen").classList.add("active");
     $("player-screen").classList.remove("active");
+    // Bounds aktualisieren für korrekte Layout-Berechnung
+    setTimeout(sendBounds, 50);
   }
   renderProfiles();
 
@@ -1537,11 +1543,15 @@ async function switchToLogin() {
   // API-Cache leeren bei Profilwechsel
   state._apiCache = { live: null, vod: null, series: null, radio: null };
   $("player-overlay").classList.remove("hidden");
-  // Positioniere player-overlay mittig im mpv-Bereich mit aktuellen Bounds
-  updateOverlayPosition(_lastMpvBounds.x, _lastMpvBounds.y, _lastMpvBounds.width, _lastMpvBounds.height);
   $("player-screen").classList.remove("active");
   $("login-screen").classList.add("active");
   state.client = null;
+  
+  // KRITISCH: Nach Screen-Wechsel neue Bounds berechnen
+  // Layout hat sich drastisch geändert (player-screen hidden, login-screen visible)
+  // _lastMpvBounds muss aktualisiert werden
+  setTimeout(sendBounds, 50);
+  
   await loadProfilesFromDisk();
 }
 
@@ -1603,6 +1613,11 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     setUI("sidebar", state.ui.sidebarEnabled && state.ui.sidebar);
     setUI("info", state.ui.infoEnabled && state.ui.info);
     setUI("controls", state.ui.controlsEnabled && state.ui.controls);
+    setUI("osd", state.ui.osdEnabled && state.ui.osd);
+    
+    // KRITISCH: Nach Screen-Wechsel und UI-Layout-Änderungen neue Bounds berechnen
+    // Ohne sendBounds() sind _lastMpvBounds veraltet und Overlays falsch positioniert
+    setTimeout(sendBounds, 50);
     setUI("osd", state.ui.osdEnabled && state.ui.osd);
     
     // Passe Sidebar-Breite an wenn Tabs nicht passen
