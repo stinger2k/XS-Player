@@ -70,18 +70,43 @@ function saveProfiles(s: ProfileStore) {
 interface WindowState { x?: number; y?: number; width?: number; height?: number; windowDecoration?: boolean; }
 
 const windowStatePath = path.join(app.getPath("userData"), "window-state.json");
+let _windowStateCached: WindowState = { windowDecoration: true }; // In-Memory Cache für Race-Condition Vermeidung
+
 function loadWindowState(): WindowState {
-  try { if (fs.existsSync(windowStatePath)) return JSON.parse(fs.readFileSync(windowStatePath, "utf8")); } catch {}
-  return { windowDecoration: true }; // Default: mit Dekoration
+  try {
+    if (fs.existsSync(windowStatePath)) {
+      const loaded = JSON.parse(fs.readFileSync(windowStatePath, "utf8"));
+      // Validiere geladene Werte
+      const validated: WindowState = { windowDecoration: loaded.windowDecoration !== false };
+      if (typeof loaded.width === "number" && loaded.width >= 900) validated.width = loaded.width;
+      if (typeof loaded.height === "number" && loaded.height >= 600) validated.height = loaded.height;
+      if (typeof loaded.x === "number" && loaded.x >= -1920) validated.x = loaded.x; // Negative OK (Multimonitor)
+      if (typeof loaded.y === "number" && loaded.y >= -1080) validated.y = loaded.y; // Negative OK (Multimonitor)
+      _windowStateCached = validated; // Update Cache
+      return validated;
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn("[WindowState] loadWindowState() failed:", msg);
+  }
+  return _windowStateCached; // Fallback zu letztem bekanntem State
 }
+
 function saveWindowState(state: WindowState) {
   try {
-    // Merge mit existierte State um windowDecoration zu behalten
-    const currentState = fs.existsSync(windowStatePath) ? JSON.parse(fs.readFileSync(windowStatePath, "utf8")) : {};
-    const merged = { ...currentState, ...state };
+    // Merge mit Cache statt Datei zu lesen (verhindert Race Conditions)
+    const merged: WindowState = { ..._windowStateCached, ...state };
+    // Stelle sicher windowDecoration IMMER gespeichert wird
+    if (merged.windowDecoration === undefined) merged.windowDecoration = true;
+    _windowStateCached = merged; // Update Cache SOFORT
+    
     fs.mkdirSync(path.dirname(windowStatePath), { recursive: true });
     fs.writeFileSync(windowStatePath, JSON.stringify(merged, null, 2), "utf8");
-  } catch {}
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn("[WindowState] saveWindowState() failed:", msg, "- using cached state");
+    // Cache bleibt valid, File schreiben wird beim nächsten Event versucht
+  }
 }
 
 // ─── PS Script Runner ────────────────────────────────────────────────────────
@@ -917,8 +942,9 @@ function createWindow() {
     show: false,
   };
 
-  // Wende Position an, wenn gespeichert
-  if (typeof savedState.x === "number" && typeof savedState.y === "number") {
+  // Wende Position an, wenn gespeichert (mit Validierung)
+  if (typeof savedState.x === "number" && Number.isFinite(savedState.x) && 
+      typeof savedState.y === "number" && Number.isFinite(savedState.y)) {
     windowConfig.x = Math.round(savedState.x);
     windowConfig.y = Math.round(savedState.y);
   }
@@ -942,14 +968,16 @@ function createWindow() {
     // Speichere Window-State bei jeder Größenänderung
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const bounds = mainWindow.getBounds();
-    saveWindowState({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
+    // WICHTIG: Merge mit aktueller windowDecoration um Konsistenz zu bewahren
+    saveWindowState({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, windowDecoration: _windowStateCached.windowDecoration });
   });
   mainWindow.on("move", () => {
     notify();
     // Speichere Window-State bei jeder Positionsänderung
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const bounds = mainWindow.getBounds();
-    saveWindowState({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
+    // WICHTIG: Merge mit aktueller windowDecoration um Konsistenz zu bewahren
+    saveWindowState({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, windowDecoration: _windowStateCached.windowDecoration });
   });
 
   mpv.setWindow(mainWindow);
@@ -1034,7 +1062,8 @@ app.on("before-quit", async () => {
   // Speichere finale Window-State vor Quit
   if (mainWindow && !mainWindow.isDestroyed()) {
     const bounds = mainWindow.getBounds();
-    saveWindowState({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
+    // WICHTIG: Merge mit aktueller windowDecoration um Konsistenz zu bewahren
+    saveWindowState({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, windowDecoration: _windowStateCached.windowDecoration });
   }
   await mpv.quit();
 });
@@ -1090,11 +1119,13 @@ ipcMain.handle("window:toggleDecoration", () => mpv.toggleWindowDecorations());
 ipcMain.handle("window:setDecoration", (_, enabled: boolean) => {
   mpv.setWindowDecorationsState(enabled);
   // Speichere auch in window-state.json für den nächsten App-Start
+  // WICHTIG: Diese Speicherung ist KRITISCH für Konsistenz
   try {
-    const currentState = loadWindowState();
-    currentState.windowDecoration = enabled;
-    saveWindowState(currentState);
-  } catch {}
+    saveWindowState({ windowDecoration: enabled });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[WindowState] Failed to save windowDecoration:", msg);
+  }
   return enabled;
 });
 ipcMain.handle("window:minimize", () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize(); });
