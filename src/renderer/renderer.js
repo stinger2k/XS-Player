@@ -348,6 +348,7 @@ const state = {
 
 let _streamInfoScrollTop = 0;
 let _rendererReady = false;
+let _lastMpvBounds = { x: null, y: null, width: null, height: null }; // Aktuelle mpv-Bereich Bounds für Overlay-Positionierung
 let _pendingPlay = null;
 
 // ── LOGIN-SCREEN / PLAYER-SCREEN DEBUG LOGGING ─────────────────────────────
@@ -492,8 +493,8 @@ function showRenderOverlay(txt = "Lade Playlist…") {
   if (!overlay || !textEl) return;
   textEl.textContent = txt;
   overlay.classList.remove("hidden");
-  // Positioniere den Spinner mittig im mpv-Bereich
-  updateRenderOverlayPosition();
+  // Positioniere den Spinner mittig im mpv-Bereich mit aktuellen Bounds
+  updateRenderOverlayPosition(_lastMpvBounds.x, _lastMpvBounds.y, _lastMpvBounds.width, _lastMpvBounds.height);
 }
 
 function hideRenderOverlay() {
@@ -1190,6 +1191,9 @@ function sendBounds() {
   // Debug: Verifiziere mpv-Bounds
   console.log(`[sendBounds] viewport: ${window.innerWidth}x${window.innerHeight} | sidebar=${sidebarW}, osd=${osdH}, info=${infoH}, ctrl=${ctrlH}, tab=${tabH} | mpv-area: x=${x}, y=${y}, w=${w}, h=${h}`);
   
+  // Speichere aktuelles Bounds für showRenderOverlay() Positionierung
+  _lastMpvBounds = { x, y, width: w, height: h };
+  
   api.setBounds({ x, y, width: w, height: h });
   
   // ─ Overlays mittig im mpv-Bereich positionieren ─
@@ -1352,6 +1356,8 @@ console.log("[BOOT] renderer startup");
     state.paused = false;
     $("btn-play-pause").textContent = "▶";
     $("player-overlay").classList.remove("hidden");
+    // Positioniere player-overlay mittig im mpv-Bereich mit aktuellen Bounds
+    updateOverlayPosition(_lastMpvBounds.x, _lastMpvBounds.y, _lastMpvBounds.width, _lastMpvBounds.height);
     $("seek-timeline").classList.add("hidden");
     stopSeekUpdater();
     stopMpvVideoInfoUpdater();
@@ -1531,6 +1537,8 @@ async function switchToLogin() {
   // API-Cache leeren bei Profilwechsel
   state._apiCache = { live: null, vod: null, series: null, radio: null };
   $("player-overlay").classList.remove("hidden");
+  // Positioniere player-overlay mittig im mpv-Bereich mit aktuellen Bounds
+  updateOverlayPosition(_lastMpvBounds.x, _lastMpvBounds.y, _lastMpvBounds.width, _lastMpvBounds.height);
   $("player-screen").classList.remove("active");
   $("login-screen").classList.add("active");
   state.client = null;
@@ -3943,6 +3951,8 @@ $("btn-play-pause").addEventListener("click", async () => {
 $("btn-stop").addEventListener("click", async () => {
   await api.stop();  // stopStream: mpv geht in idle, bleibt eingebettet
   $("player-overlay").classList.remove("hidden");
+  // Positioniere player-overlay mittig im mpv-Bereich mit aktuellen Bounds
+  updateOverlayPosition(_lastMpvBounds.x, _lastMpvBounds.y, _lastMpvBounds.width, _lastMpvBounds.height);
   $("overlay-title").textContent="Kanal wählen";
   $("overlay-sub").textContent="Rechtsklick → Kanalliste öffnen";
   setStatus("idle","Gestoppt");
