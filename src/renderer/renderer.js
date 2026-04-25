@@ -987,7 +987,8 @@ function setSidebarOpen(open) {
   // Controls, Tab-Leiste und Info-Panel mit Sidebar mitverschieben
   ["controls-bar", "panel-tab-bar", "info-panel"].forEach(id =>
     $(id).classList.toggle("sidebar-open", open));
-  setTimeout(sendBounds, 3);
+  // WICHTIG: Genug Zeit für DOM-Reflow nach CSS-Änderungen (3ms reicht nicht!)
+  setTimeout(sendBounds, 50);
 }
 
 function setUI(key, visible) {
@@ -1015,13 +1016,14 @@ function setUI(key, visible) {
       tabBar.classList.remove("controls-hidden");
       infoPanel.classList.remove("controls-hidden");
     }
-    
-    setTimeout(sendBounds, 3);
+    // WICHTIG: Genug Zeit für DOM-Reflow nach CSS-Änderungen
+    setTimeout(sendBounds, 50);
   } else if (key === "osd") {
     $("osd-top").classList.toggle("hidden", !visible);
     // Sidebar-Position anpassen: wenn OSD sichtbar, dann nach unten rücken
     $("sidebar").classList.toggle("osd-visible", visible);
-    setTimeout(sendBounds, 3);
+    // WICHTIG: Genug Zeit für DOM-Reflow nach CSS-Änderungen
+    setTimeout(sendBounds, 50);
   } else if (key === "info") {
     console.log(`[setUI-info] Setting info panel to visible=${visible}`);
     const panel = $("info-panel");
@@ -1038,9 +1040,9 @@ function setUI(key, visible) {
         panel.classList.add("controls-hidden");
         tabBar.classList.add("controls-hidden");
       }
-      // Bounds nach CSS-Transition (0.08s = 80ms)
-      console.log(`[setUI-info] Scheduling sendBounds after 80ms`);
-      //setTimeout(sendBounds, 80);
+      // KRITISCH: Bounds nach CSS-Transition neu berechnen (0.08s = 80ms)
+      // Info-Panel-Höhe ändert sich, _lastMpvBounds muss aktualisiert werden
+      setTimeout(sendBounds, 80);
     } else {
       console.log(`[setUI-info] Closing info panel`);
       panel.classList.remove("open", "controls-hidden");
@@ -1114,7 +1116,8 @@ if (mpvClickCatcher) {
 // OSD im Vollbild beibehalten — Bounds nach Fullscreen-Wechsel neu berechnen
 document.addEventListener("fullscreenchange", () => {
   console.log("[UI] fullscreenchange");
-  setTimeout(sendBounds, 3);
+  // WICHTIG: Genug Zeit für DOM-Reflow nach Fullscreen-Transition
+  setTimeout(sendBounds, 50);
 });
 
 // Alt+F5: Sidebar Toggle wenn inaktiv (Zugang für Nutzer mit versteckter Sidebar)
