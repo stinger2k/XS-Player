@@ -118,7 +118,7 @@ class MpvManager {
   private parentCheckInterval: ReturnType<typeof setInterval> | null = null;
   private electronHwndCache: string | null = null;
   private initAbort: AbortController | null = null;
-  private windowDecorated = true;
+  private windowDecorated = false;
   private lastAppliedBounds: { x: number; y: number; width: number; height: number } | null = null;
 
   setWindow(win: BrowserWindow) { this.win = win; console.log("[MPV] setWindow"); }
@@ -143,7 +143,7 @@ class MpvManager {
         console.log("[MPV] applyBounds vp=", JSON.stringify(this.vp));
         this.doMoveWindow(this.mpvHwnd);
       }
-    }, 2);
+    }, 10);
   }
 
   // ── Cancellable sleep (bricht sofort ab wenn initAbort signalisiert) ─────
@@ -419,7 +419,7 @@ class MpvManager {
           this.doMoveWindow(this.mpvHwnd);
         }
       } catch {}
-    }, 360000);
+    }, 6000); // Alle 6s prüfen
   }
 
   private stopParentCheck(): void {
@@ -459,7 +459,7 @@ class MpvManager {
     await this.sleep(50);
     if (this.process?.pid || this.existingPid) {
       this.doMoveWindow(mpvHwnd);
-      await this.sleep(20);
+      await this.sleep(50);
       runPs([
         "Add-Type -Language CSharp -TypeDefinition @'",
         "using System; using System.Runtime.InteropServices;",

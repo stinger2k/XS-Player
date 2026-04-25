@@ -420,6 +420,8 @@ function flushPendingPlay() {
 
 function maybePlaySelectedItem() {
   if (state.playing || !state.lastPlayInfo || !state.lastPlayInfo.url) return;
+  // Skip wenn selectChannel() gerade spielen gestartet hat
+  if (_selectChannelGuard) { console.log("[PLAY] skipped (selectChannel already queued)"); return; }
   const list = $("ch-list");
   if (!list) return;
   const active = list.querySelector(".ch-item.active");
@@ -835,7 +837,7 @@ function initInfoPanelResize() {
     boundsUpdateTimer = setTimeout(() => {
       sendBounds();
       boundsUpdateTimer = null;
-    }, 20);
+    }, 100);
   };
 
   const onMouseUp = () => {
@@ -2625,6 +2627,8 @@ async function renderChannels(channels, cached = false) {
   }
 }
 
+let _selectChannelGuard = false;  // Verhindert Doppel-play() ohne Race-Condition
+
 async function selectChannel(ch) {
   renderVODInfoPanel(null);
   state.selSeriesId = null;
@@ -2640,9 +2644,13 @@ async function selectChannel(ch) {
     activeEl.classList.add("active");
     // EPG-Titel sofort in Label schreiben falls Store bereits bereit
     if (_epgStoreReady) {
-      const subtitle = await getChannelSubtitle(ch);
-      const label = activeEl.querySelector(".ch-now");
-      if (label) label.textContent = subtitle;
+      try {
+        const subtitle = await getChannelSubtitle(ch);
+        const label = activeEl.querySelector(".ch-now");
+        if (label) label.textContent = subtitle;
+      } catch (err) {
+        console.warn("[SELECT] getChannelSubtitle failed:", err);
+      }
     }
   }
   $("inf-codec").textContent = "H.264 / NV12"; $("inf-audio").textContent = "AAC";
@@ -2654,12 +2662,11 @@ async function selectChannel(ch) {
   const url=state.client.liveUrl(ch.stream_id);
   state.lastPlayInfo = { url, title: ch.name };
   console.log("[SELECT] channel:", ch.name);
-  // Setze state.playing für 100ms um zu verhindern dass maybePlaySelectedItem()
-  // den gleichen Channel sofort nochmal aufruft (Bug: Doppel-play())
-  const wasPlaying = state.playing;
-  state.playing = true;
+  // Flag verhindert maybePlaySelectedItem() Doppel-play() OHNE Race-Condition
+  _selectChannelGuard = true;
   queuePlay(url, ch.name);
-  setTimeout(() => { state.playing = wasPlaying; }, 100);
+  // Reset Guard nach einiger Zeit (Falls User zu schnell erneut klickt)
+  setTimeout(() => { _selectChannelGuard = false; }, 200);
 }
 
 // ── EPG ───────────────────────────────────────────────────────────────────────
@@ -2999,7 +3006,7 @@ async function initEPGStore() {
 
   // Alle sichtbaren Kanal-Labels in der Senderliste mit aktivem EPG-Titel befüllen
   if (state.mode === "live") {
-    refreshAllChannelSubtitles();
+    refreshAllChannelSubtitlesChunked(state.filtered);
   }
 
   if (_epgStreamId && _epgChannelId) {
@@ -3389,7 +3396,7 @@ function startEPGTimer() {
     }
     // Senderliste: alle sichtbaren Labels auf aktuellen Stand bringen
     if (_epgStoreReady && state.mode === "live") {
-      refreshAllChannelSubtitles();
+      refreshAllChannelSubtitlesChunked(state.filtered);
     }
   }, 30000);
 }
