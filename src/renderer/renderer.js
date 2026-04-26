@@ -2346,6 +2346,11 @@ function renderSettingsMenu() {
           state.resumeEnabled = isNowChecked;
         } else if (settingItem.stateKey === "windowDecoration") {
           state.windowDecoration = isNowChecked;
+          // Sende windowDecoration zum Main-Process um in window-state.json zu speichern
+          console.log(`[SETTINGS-WINDOW-DEC] Changing windowDecoration to ${isNowChecked}, sending to Main-Process`);
+          api.setWindowDecoration(isNowChecked).catch(err => {
+            console.warn(`[SETTINGS-WINDOW-DEC] IPC error:`, err);
+          });
           updateWindowDecorationDragState();
         } else if (settingItem.stateKey === "showLogTabs") {
           state.showLogTabs = isNowChecked;
