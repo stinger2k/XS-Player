@@ -318,6 +318,7 @@ const state = {
     sidebar: false, sidebarEnabled: true,         // visible, checkbox status
     sidebarCollapsed: false,                      // collapsed by X-button (independent of toggle state)
     info: false, infoEnabled: true,               // visible, checkbox status
+    infoCollapsed: false,                         // collapsed by tab-click (independent of info flag)
     controls: false, controlsEnabled: true,       // visible, checkbox status
     osd: true, osdEnabled: true,                  // visible, checkbox status
   },
@@ -561,6 +562,7 @@ function loadSession() {
         sidebarEnabled: data.ui?.sidebarEnabled ?? true,
         info: data.ui?.info ?? false,
         infoEnabled: data.ui?.infoEnabled ?? true,
+        infoCollapsed: data.ui?.infoCollapsed ?? false,
         controls: data.ui?.controls ?? false,
         controlsEnabled: data.ui?.controlsEnabled ?? true,
         osd: data.ui?.osd ?? true,
@@ -1031,11 +1033,12 @@ function setUI(key, visible, options = {}) {
       _syncInfoPanelVisibility();
     }, 50);
   } else if (key === "info") {
-    console.log(`[setUI-info] Setting info panel to visible=${visible}`);
+    console.log(`[setUI-info] Setting info panel to visible=${visible}, infoCollapsed=${state.ui.infoCollapsed}`);
     const panel = $("info-panel");
     const tabBar = $("panel-tab-bar");
     if (visible) {
       console.log(`[setUI-info] Opening info panel`);
+      state.ui.infoCollapsed = false;  // Öffnen = nicht eingeklappt
       panel.classList.remove("hidden", "open");
       tabBar.classList.remove("hidden");  // Tab-Leiste sichtbar machen
       requestAnimationFrame(() => panel.classList.add("open"));
@@ -1051,6 +1054,8 @@ function setUI(key, visible, options = {}) {
       setTimeout(sendBounds, 80);
     } else {
       console.log(`[setUI-info] Closing info panel`);
+      // WICHTIG: Nicht infoCollapsed ändern! toggle darf diesen Status nicht modifizieren
+      // Wenn visible=false durch Toggle: infoCollapsed bleibt wie es ist
       panel.classList.remove("open", "controls-hidden");
       tabBar.classList.remove("controls-hidden");
       setTimeout(() => {
@@ -1076,8 +1081,11 @@ function _syncInfoPanelVisibility() {
   
   if (!panel || !tabBar) return;
   
-  // Info-Panel .hidden Klasse muss mit state.ui.info synchronisiert sein
-  if (state.ui.info) {
+  // Info-Panel .hidden Klasse muss mit state.ui.info UND infoCollapsed synchronisiert sein
+  // Panel sichtbar nur wenn: info=true UND infoCollapsed=false
+  const panelShouldBeVisible = state.ui.info && !state.ui.infoCollapsed;
+  
+  if (panelShouldBeVisible) {
     // Panel soll sichtbar sein
     panel.classList.remove("hidden");
     tabBar.classList.remove("hidden");
@@ -1091,10 +1099,10 @@ function _syncInfoPanelVisibility() {
   }
   
   // Stelle sicher, dass controls-hidden Klasse konsistent ist
-  if (state.ui.info && !state.ui.controls) {
+  if (panelShouldBeVisible && !state.ui.controls) {
     panel.classList.add("controls-hidden");
     tabBar.classList.add("controls-hidden");
-  } else if (state.ui.info && state.ui.controls) {
+  } else if (panelShouldBeVisible && state.ui.controls) {
     panel.classList.remove("controls-hidden");
     tabBar.classList.remove("controls-hidden");
   }
@@ -1524,14 +1532,22 @@ console.log("[BOOT] renderer startup");
     const ptab = e.target.closest(".ptab");
     if (ptab) {
       const panel = ptab.dataset.panel;
-      console.log("[PANEL-TAB-BAR] Tab clicked:", panel, "active:", ptab.classList.contains("active"), "info:", state.ui.info);
-      // Klick auf bereits aktiven Tab → Panel zuklappen/aufklappen (toggle)
-      if (ptab.classList.contains("active") && state.ui.info) {
-        console.log("[PANEL-TAB-BAR] Toggle panel closed");
-        // WICHTIG: Nur Panel schließen, infoEnabled NICHT ändern!
+      console.log("[PANEL-TAB-BAR] Tab clicked:", panel, "active:", ptab.classList.contains("active"), "info:", state.ui.info, "infoCollapsed:", state.ui.infoCollapsed);
+      // Klick auf bereits aktiven Tab → Panel eingeklappt/aufgeklappt (toggle infoCollapsed)
+      if (ptab.classList.contains("active") && state.ui.info && !state.ui.infoCollapsed) {
+        console.log("[PANEL-TAB-BAR] Toggle panel collapsed (ein)");
+        // WICHTIG: Nur infoCollapsed setzen, info und infoEnabled NICHT ändern!
         // Tab-Leiste bleibt sichtbar weil infoEnabled=true bleibt
-        state.ui.info = false;         // Close panel only
-        setUI("info", false);          // Benutze Standard-Logik (prüft infoEnabled)
+        state.ui.infoCollapsed = true;  // Einklappen (nicht schließen!)
+        _syncInfoPanelVisibility();      // Sync DOM
+        saveSession();
+        return;
+      }
+      // Panel aufgeklappt wenn eingeklappt - aber NUR wenn info=true
+      if (ptab.classList.contains("active") && state.ui.info && state.ui.infoCollapsed) {
+        console.log("[PANEL-TAB-BAR] Toggle panel expanded (auf)");
+        state.ui.infoCollapsed = false;  // Aufklappen
+        _syncInfoPanelVisibility();      // Sync DOM
         saveSession();
         return;
       }
@@ -1539,6 +1555,7 @@ console.log("[BOOT] renderer startup");
       if (!state.ui.info && state.ui.infoEnabled) {
         console.log("[PANEL-TAB-BAR] Open panel (infoEnabled=true)");
         state.ui.info = true;         // Open panel (infoEnabled already true)
+        state.ui.infoCollapsed = false;  // Und aufgeklappt
         setUI("info", true);
         saveSession();
         renderSettingsMenu();
