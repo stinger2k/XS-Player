@@ -1073,9 +1073,10 @@ function setUI(key, visible, options = {}) {
         sendBounds();
       }, 120);
     }
-    const icon = $("panel-toggle-icon");
-    if (icon) icon.textContent = visible ? "▼" : "▲";
+    // Icon-Visuals nicht mehr hier setzen - wird von updateToggleIconVisuals() gemacht
     console.log(`[setUI-info-END] visible=${visible}, STATE NACH: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
+    // Sync DOM und Icon-Status
+    _syncInfoPanelVisibility();
   }
 }
 
@@ -1119,6 +1120,33 @@ function _syncInfoPanelVisibility() {
     panel.classList.remove("controls-hidden");
     tabBar.classList.remove("controls-hidden");
   }
+  
+  // Aktualisiere Toggle-Icon Visuals basierend auf infoCollapsed
+  updateToggleIconVisuals();
+}
+
+/**
+ * Aktualisiert Toggle-Icon Darstellung basierend auf infoCollapsed-Status
+ * - Icon-Text: ▼ wenn aufgeklappt, ▲ wenn eingeklappt
+ * - CSS-Klasse: .expanded wenn Panel aufgeklappt ist
+ */
+function updateToggleIconVisuals() {
+  const icon = $("panel-toggle-icon");
+  if (!icon) return;
+  
+  const isExpanded = !state.ui.infoCollapsed;  // aufgeklappt wenn infoCollapsed=false
+  
+  // Icon-Text ändern
+  icon.textContent = isExpanded ? "▼" : "▲";
+  
+  // CSS-Klasse für visuelles Feedback
+  if (isExpanded) {
+    icon.classList.add("expanded");
+  } else {
+    icon.classList.remove("expanded");
+  }
+  
+  console.log(`[updateToggleIconVisuals] infoCollapsed=${state.ui.infoCollapsed}, isExpanded=${isExpanded}`);
 }
 
 function toggleUI(key) { setUI(key, !state.ui[key]); }
