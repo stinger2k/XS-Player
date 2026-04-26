@@ -560,7 +560,7 @@ function loadSession() {
       state.ui = {
         sidebar: data.ui?.sidebar ?? false,
         sidebarEnabled: data.ui?.sidebarEnabled ?? true,
-        info: data.ui?.info ?? false,
+        info: data.ui?.info ?? true,  // Match state default (true, nicht false!)
         infoEnabled: data.ui?.infoEnabled ?? true,
         infoCollapsed: data.ui?.infoCollapsed ?? false,
         controls: data.ui?.controls ?? false,
@@ -1216,10 +1216,10 @@ document.addEventListener("keydown", (e) => {
     if (!state.ui.sidebarEnabled) {
       console.log("[HOTKEY-ALT+F5] Sidebar disabled, hiding all UI elements");
       
-      // Alle sichtbaren UI-Elemente ausblenden
+      // Alle sichtbaren UI-Elemente ausblenden (aber NICHT enabled Flags ändern!)
       state.ui.sidebar = false;
       state.ui.info = false;
-      state.ui.infoEnabled = false;  // Konsistenz: Checkbox wird unchecked
+      // NICHT setzen: state.ui.infoEnabled = false;  (würde User blockieren Panel wiederzuöffnen)
       state.ui.controls = false;
       
       setUI("sidebar", false);
