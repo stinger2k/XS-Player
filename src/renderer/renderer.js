@@ -2245,9 +2245,12 @@ function renderSettingsMenu() {
   const settingsPanel = $("settings-panel");
   if (!settingsPanel) return;
   
+  console.log(`[renderSettingsMenu] Called - state.windowDecoration=${state.windowDecoration}`);
+  
   // Wenn Checkboxes bereits existieren (Panel wurde schon mal gerendert), nur States updaten
   const existingCheckboxes = settingsPanel.querySelectorAll(".settings-checkbox input[type='checkbox']");
   if (existingCheckboxes.length > 0) {
+    console.log(`[renderSettingsMenu] Checkboxes exist (${existingCheckboxes.length}), calling updateSettingsCheckboxStates()`);
     updateSettingsCheckboxStates();
     return;
   }
