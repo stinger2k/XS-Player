@@ -143,7 +143,7 @@ class MpvManager {
   private parentCheckInterval: ReturnType<typeof setInterval> | null = null;
   private electronHwndCache: string | null = null;
   private initAbort: AbortController | null = null;
-  private windowDecorated = false;
+  private windowDecorated = true;
   private lastAppliedBounds: { x: number; y: number; width: number; height: number } | null = null;
 
   setWindow(win: BrowserWindow) { this.win = win; console.log("[MPV] setWindow"); }
