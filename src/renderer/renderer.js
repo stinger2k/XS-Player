@@ -1183,9 +1183,10 @@ function sendBounds() {
   
   // Berechne Bottom-Heights basierend auf SICHTBAREM Status
   // Controls-Bar: nur wenn state.ui.controls === true
-  // Tab-Leiste: nur wenn state.ui.info === true (folgt Info-Panel)
+  // Tab-Leiste: nur wenn state.ui.infoEnabled === true (folgt infoEnabled, nicht info!)
+  // WICHTIG: Wenn Tab-Klick → info=false aber infoEnabled=true → Leiste bleibt sichtbar!
   const ctrlH = state.ui.controls ? 52 : 0;
-  const tabH = state.ui.info ? 34 : 0;
+  const tabH = state.ui.infoEnabled ? 34 : 0;
   
   const bottomH = ctrlH + tabH + infoH;
   const x = sidebarW;
