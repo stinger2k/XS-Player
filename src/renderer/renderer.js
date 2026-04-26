@@ -1038,7 +1038,8 @@ function setUI(key, visible, options = {}) {
     const tabBar = $("panel-tab-bar");
     if (visible) {
       console.log(`[setUI-info] Opening info panel`);
-      state.ui.infoCollapsed = false;  // Öffnen = nicht eingeklappt
+      // WICHTIG: Nicht infoCollapsed ändern! Das wird von Tab-Click und Toggle verwaltet
+      // setUI ändert nur die Sichtbarkeit (info flag), nicht den Collapsed-Status
       panel.classList.remove("hidden", "open");
       tabBar.classList.remove("hidden");  // Tab-Leiste sichtbar machen
       requestAnimationFrame(() => panel.classList.add("open"));
@@ -1147,6 +1148,8 @@ if (mpvClickCatcher) {
         state.ui.sidebarCollapsed = false;
       }
       setUI("sidebar", sidebarNextVisible);
+      // WICHTIG: saveSession NACH setUI, damit sidebarCollapsed-Status gespeichert wird
+      saveSession();
     }
     
     // Toggle Controls nur wenn enabled
@@ -1166,6 +1169,8 @@ if (mpvClickCatcher) {
         state.ui.infoCollapsed = false;
       }
       setUI("info", infoNextVisible);
+      // WICHTIG: saveSession NACH setUI, damit infoCollapsed-Status gespeichert wird
+      saveSession();
     }
     
     // Toggle OSD nur wenn enabled
