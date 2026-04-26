@@ -325,8 +325,6 @@ const state = {
   showLogTabs: true,
   windowDecoration: true,
   windowBounds: null,
-  // MPV Status
-  mpvHidden: false, // true wenn mpv durch Stop ausgeblendet ist
   // Scaling
   fontScale: 1.0,
   imageScale: 1.0,
@@ -1436,8 +1434,6 @@ console.log("[BOOT] renderer startup");
     $("osd-channel").textContent = displayTitle;
     state.playing = true;
     state.paused = false;
-    state.mpvHidden = false; // mpv ist sichtbar wenn playing
-    console.log(`[UI] mpvHidden set to: false`);
     $("btn-play-pause").textContent = "⏸";
     // Zeitleiste für VOD/Serien einblenden
     const isVodOrSeries = state.mode === "vod" || state.mode === "series";
@@ -1453,8 +1449,6 @@ console.log("[BOOT] renderer startup");
     setStatus("idle", "Gestoppt");
     state.playing = false;
     state.paused = false;
-    state.mpvHidden = true; // mpv ist nach Stop versteckt
-    console.log(`[UI] mpvHidden set to: true`);
     $("btn-play-pause").textContent = "▶";
     $("player-overlay").classList.remove("hidden");
     // Positioniere player-overlay mittig im mpv-Bereich mit aktuellen Bounds
@@ -1523,17 +1517,6 @@ console.log("[BOOT] renderer startup");
     
     console.log(`[BOOT] Before updateWindowDecorationDragState: state.windowDecoration=${state.windowDecoration}`);
     updateWindowDecorationDragState();
-    
-    // Lade mpvHidden Status vom Main-Process
-    try {
-      const isMpvHiddenFromMain = await api.isMpvHidden();
-      state.mpvHidden = isMpvHiddenFromMain;
-      console.log(`[BOOT] mpvHidden loaded from Main-Process: ${state.mpvHidden}`);
-    } catch (err) {
-      console.warn(`[BOOT] Failed to get mpvHidden from Main-Process:`, err);
-      state.mpvHidden = false; // Default: nicht versteckt
-    }
-    
     if (session) {
       api.setWindowDecoration(state.windowDecoration).catch(() => {});
     }
@@ -1787,11 +1770,7 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
 
     (async () => {
       try {
-        // Beim Init: Zeige mpv an (wird durch Stop versteckt)
-        console.log(`[LOGIN] Attempting to show mpv (current mpvHidden state: ${state.mpvHidden})`);
         await api.showMpv();
-        state.mpvHidden = false;
-        console.log(`[LOGIN] mpv shown, mpvHidden set to false`);
       } catch (err) {
         console.warn("[LOGIN] showMpv initial failed:", err.message || err);
         setTimeout(() => {
