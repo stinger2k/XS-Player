@@ -1169,20 +1169,15 @@ if (mpvClickCatcher) {
     
     // Toggle Info-Panel nur wenn enabled
     if (state.ui.infoEnabled) {
-      // WICHTIG: Rechtsklick-Toggle ändert nur info (sichtbarkeit), NICHT infoCollapsed!
-      // infoCollapsed wird nur von Tab-Click verwaltet (Einklappen/Aufklappen)
-      // Toggle = sichtbar/unsichtbar (info flag)
-      // Tab-Click = eingeklappt/aufgeklappt (infoCollapsed flag)
+      // Rechtsklick-Toggle ändert nur info (sichtbarkeit)
+      // infoCollapsed wird nur vom Tab-Icon-Toggle verwaltet!
+      // Rechtsklick-Toggle = unsichtbar/sichtbar (info flag)
+      // Tab-Icon-Toggle = eingeklappt/aufgeklappt (infoCollapsed flag)
       const infoNextVisible = !state.ui.info;
       console.log(`[Toggle-Debug] Info-Panel VOR Toggle: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
       console.log(`[Toggle-Debug] Info-Panel NEXT: infoNextVisible=${infoNextVisible}`);
       console.log(`[Toggle-Debug] WICHTIG: infoCollapsed wird NICHT geändert - nur info!`);
       console.log(`[Toggle-Debug] Info-Panel VOR setUI: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
-      
-      // Wenn Panel geöffnet wird (infoNextVisible=true), aufgeklappt öffnen
-      if (infoNextVisible) {
-        state.ui.infoCollapsed = false;
-      }
       
       setUI("info", infoNextVisible);
       console.log(`[Toggle-Debug] Info-Panel NACH setUI: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
@@ -1622,17 +1617,13 @@ console.log("[BOOT] renderer startup");
       return;
     }
     // Klick auf Toggle-Icon oder leere Fläche → auf/zuklappen
-    // Toggle funktioniert immer, unabhängig von infoEnabled
+    // Toggle infoCollapsed Status: aufgeklappt ↔ eingeklappt
     console.log("[PANEL-TAB-BAR] Toggle icon/empty area clicked");
     
-    state.ui.info = !state.ui.info;
-    // WICHTIG: Wenn Panel geöffnet wird, aufgeklappt öffnen (nicht eingeklappt)
-    if (state.ui.info) {
-      state.ui.infoCollapsed = false;
-    }
-    console.log(`[PANEL-TAB-BAR] Toggle: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}, infoEnabled=${state.ui.infoEnabled}`);
-    setUI("info", state.ui.info);
-    sendBounds();  // Bounds neu berechnen wenn Toggle sich ändert
+    state.ui.infoCollapsed = !state.ui.infoCollapsed;
+    console.log(`[PANEL-TAB-BAR] Toggle: infoCollapsed=${state.ui.infoCollapsed}, info=${state.ui.info}, infoEnabled=${state.ui.infoEnabled}`);
+    _syncInfoPanelVisibility();  // Sync DOM mit neuer infoCollapsed Logik
+    sendBounds();  // Bounds neu berechnen wenn infoCollapsed sich ändert
     saveSession();
     renderSettingsMenu();
   });
