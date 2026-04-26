@@ -1135,6 +1135,7 @@ document.addEventListener("keydown", (e) => {
       // Alle sichtbaren UI-Elemente ausblenden
       state.ui.sidebar = false;
       state.ui.info = false;
+      state.ui.infoEnabled = false;  // Konsistenz: Checkbox wird unchecked
       state.ui.controls = false;
       
       setUI("sidebar", false);
@@ -1503,6 +1504,7 @@ console.log("[BOOT] renderer startup");
       console.log("[PANEL-TAB-BAR] Switch panel to:", panel);
       state.activePanel = panel;
       switchPanel(panel);
+      renderSettingsMenu();  // Konsistenz: Menü aktualisieren
       return;
     }
     // Klick auf Toggle-Icon oder leere Fläche → auf/zuklappen
