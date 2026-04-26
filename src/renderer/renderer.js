@@ -345,6 +345,9 @@ const state = {
   _lastInfoOpen: false,
   // Rendering-Task guard (beim Laden großer Playlists)
   _renderTaskId: 0,
+  // UI-Toggle State speichern (für Alt+F5)
+  _uiAllHidden: false,                             // true wenn alle UI-Elemente ausgeblendet sind
+  _uiSavedStates: null,                            // gespeicherte UI-States bevor alles ausgeblendet wird
 };
 
 let _streamInfoScrollTop = 0;
@@ -1233,58 +1236,91 @@ document.addEventListener("fullscreenchange", () => {
   setTimeout(sendBounds, 50);
 });
 
-// Alt+F5: Sidebar Toggle wenn inaktiv (Zugang für Nutzer mit versteckter Sidebar)
+// Alt+F5: Alle UI-Elemente ein/ausblenden
+// Beim Ausblenden: Alle UI-Elemente (sidebar, info, controls, osd) ausblenden
+// Beim Einblenden: Aus Settings-Menü (enabled Flags) lesen was aktiv sein soll
 document.addEventListener("keydown", (e) => {
-  // ALT+F5: Sidebar-Toggle (nur wenn sidebarEnabled=false)
   if (e.altKey && e.key === "F5") {
     e.preventDefault();
     
-    // Nur aktiv wenn Sidebar disabled ist (sidebarEnabled=false)
-    if (!state.ui.sidebarEnabled) {
-      console.log("[HOTKEY-ALT+F5] Sidebar disabled, hiding all UI elements");
+    if (!state._uiAllHidden) {
+      // ─── UI AUSBLENDEN ───────────────────────────────────────
+      console.log("[HOTKEY-ALT+F5] Hiding all UI elements");
+      
+      // Speichere aktuelle Zustände BEVOR alles ausgeblendet wird
+      state._uiSavedStates = {
+        sidebar: state.ui.sidebar,
+        info: state.ui.info,
+        controls: state.ui.controls,
+        osd: state.ui.osd,
+      };
+      console.log(`[HOTKEY-ALT+F5] Saved UI states:`, state._uiSavedStates);
       
       // Überprüfe ob Overlay sichtbar ist (mpv wurde durch Stop versteckt)
       const overlayVisible = !$("player-overlay").classList.contains("hidden");
-      console.log(`[HOTKEY-ALT+F5] Overlay visible (mpv hidden): ${overlayVisible}`);
       
-      // Alle sichtbaren UI-Elemente ausblenden (aber NICHT enabled Flags ändern!)
+      // Alle UI-Elemente ausblenden (ABER NICHT enabled Flags ändern!)
+      // Die enabled Flags bleiben unverändert damit Settings-Menü die letzten Einstellungen zeigt
       state.ui.sidebar = false;
       state.ui.info = false;
-      // NICHT setzen: state.ui.infoEnabled = false;  (würde User blockieren Panel wiederzuöffnen)
       state.ui.controls = false;
+      state.ui.osd = false;
+      state._uiAllHidden = true;
       
+      // Wende Änderungen an (mit Overlay-Schutz)
       setUIProtectOverlay("sidebar", false);
       setUIProtectOverlay("info", false);
       setUIProtectOverlay("controls", false);
+      setUIProtectOverlay("osd", false);
+      
+      // Speichere Session
       saveSession();
       renderSettingsMenu();
       
       // Wenn Overlay sichtbar war, stelle sicher dass es sichtbar bleibt
       if (overlayVisible) {
-        console.log(`[HOTKEY-ALT+F5] Overlay will remain visible (keeping mpv in Stop state)`);
-        // Stelle sicher dass das Overlay nicht versteckt wird
+        console.log(`[HOTKEY-ALT+F5] Overlay visible: keeping it visible`);
         $("player-overlay").classList.remove("hidden");
       }
       
-      // Nach 10ms: Toggle ausführen
-      setTimeout(() => {
-        console.log("[HOTKEY-ALT+F5] After 10ms - toggling sidebar");
-        state.ui.sidebar = !state.ui.sidebar;
-        setUIProtectOverlay("sidebar", state.ui.sidebar);
-        
-        // Nach setUI: Overlay-Zustand wenn nötig restore
-        if (overlayVisible) {
-          console.log(`[HOTKEY-ALT+F5] After toggle - restoring Overlay visibility`);
-          $("player-overlay").classList.remove("hidden");
-          // Stelle sicher dass Bounds aktualisiert werden damit Overlay zentriert bleibt
-          setTimeout(sendBounds, 50);
-        }
-        
-        saveSession();
-        renderSettingsMenu();
-      }, 10);
     } else {
-      console.log("[HOTKEY-ALT+F5] Sidebar enabled, hotkey inactive");
+      // ─── UI EINBLENDEN (aus Settings-Menü Einstellungen lesen) ───
+      console.log("[HOTKEY-ALT+F5] Restoring UI elements from settings");
+      
+      // Lese aus enabled Flags was eingeblendet werden soll
+      const toRestore = {
+        sidebar: state.ui.sidebarEnabled,        // Nur wenn in Settings aktiviert
+        info: state.ui.infoEnabled,              // Nur wenn in Settings aktiviert
+        controls: state.ui.controlsEnabled,      // Nur wenn in Settings aktiviert
+        osd: state.ui.osdEnabled,                // Nur wenn in Settings aktiviert
+      };
+      console.log(`[HOTKEY-ALT+F5] Restoring from enabled flags:`, toRestore);
+      
+      // Überprüfe ob Overlay sichtbar ist BEVOR restore
+      const overlayVisible = !$("player-overlay").classList.contains("hidden");
+      
+      // Setze neue Zustände basierend auf enabled Flags
+      state.ui.sidebar = toRestore.sidebar;
+      state.ui.info = toRestore.info;
+      state.ui.controls = toRestore.controls;
+      state.ui.osd = toRestore.osd;
+      state._uiAllHidden = false;
+      
+      // Wende Änderungen an (mit Overlay-Schutz)
+      setUIProtectOverlay("sidebar", toRestore.sidebar);
+      setUIProtectOverlay("info", toRestore.info);
+      setUIProtectOverlay("controls", toRestore.controls);
+      setUIProtectOverlay("osd", toRestore.osd);
+      
+      // Speichere Session + aktualisiere Settings-Menu
+      saveSession();
+      renderSettingsMenu();
+      
+      // Wenn Overlay sichtbar war, stelle sicher dass es sichtbar bleibt
+      if (overlayVisible) {
+        console.log(`[HOTKEY-ALT+F5] Overlay visible: keeping it visible`);
+        $("player-overlay").classList.remove("hidden");
+      }
     }
   }
 });
