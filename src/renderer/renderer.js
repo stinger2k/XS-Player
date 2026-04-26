@@ -1033,11 +1033,11 @@ function setUI(key, visible, options = {}) {
       _syncInfoPanelVisibility();
     }, 50);
   } else if (key === "info") {
-    console.log(`[setUI-info] Setting info panel to visible=${visible}, infoCollapsed=${state.ui.infoCollapsed}`);
+    console.log(`[setUI-info-START] visible=${visible}, STATE VOR: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}, infoEnabled=${state.ui.infoEnabled}`);
     const panel = $("info-panel");
     const tabBar = $("panel-tab-bar");
     if (visible) {
-      console.log(`[setUI-info] Opening info panel`);
+      console.log(`[setUI-info-OPENING] Panel wird sichtbar gemacht (hidden-Klasse entfernen)`);
       // WICHTIG: Nicht infoCollapsed ändern! Das wird von Tab-Click und Toggle verwaltet
       // setUI ändert nur die Sichtbarkeit (info flag), nicht den Collapsed-Status
       panel.classList.remove("hidden", "open");
@@ -1054,24 +1054,28 @@ function setUI(key, visible, options = {}) {
       // Info-Panel-Höhe ändert sich, _lastMpvBounds muss aktualisiert werden
       setTimeout(sendBounds, 80);
     } else {
-      console.log(`[setUI-info] Closing info panel`);
+      console.log(`[setUI-info-CLOSING] Panel wird unsichtbar gemacht (hidden-Klasse in 120ms hinzufügen)`);
       // WICHTIG: Nicht infoCollapsed ändern! toggle darf diesen Status nicht modifizieren
       // Wenn visible=false durch Toggle: infoCollapsed bleibt wie es ist
       panel.classList.remove("open", "controls-hidden");
       tabBar.classList.remove("controls-hidden");
       setTimeout(() => {
-        console.log(`[setUI-info] Adding hidden class after 120ms`);
+        console.log(`[setUI-info-HIDDEN-AFTER-120MS] hidden-Klasse hinzugefügt, infoCollapsed=${state.ui.infoCollapsed}`);
         panel.classList.add("hidden");
         // Tab-Leiste wird NUR versteckt wenn infoEnabled=false (Settings-Menü unchecked)
         // Sonst bleibt sie sichtbar, auch wenn Info-Panel eingefaltet ist
         if (!state.ui.infoEnabled) {
+          console.log(`[setUI-info-TABBAR-HIDE] infoEnabled=false → Tab-Leiste wird versteckt`);
           tabBar.classList.add("hidden");  // Tab-Leiste verstecken nur wenn disabled
+        } else {
+          console.log(`[setUI-info-TABBAR-KEEP] infoEnabled=true → Tab-Leiste bleibt sichtbar`);
         }
         sendBounds();
       }, 120);
     }
     const icon = $("panel-toggle-icon");
     if (icon) icon.textContent = visible ? "▼" : "▲";
+    console.log(`[setUI-info-END] visible=${visible}, STATE NACH: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
   }
 }
 
@@ -1082,20 +1086,28 @@ function _syncInfoPanelVisibility() {
   
   if (!panel || !tabBar) return;
   
+  console.log(`[_syncInfoPanelVisibility] START: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}, infoEnabled=${state.ui.infoEnabled}`);
+  
   // Info-Panel .hidden Klasse muss mit state.ui.info UND infoCollapsed synchronisiert sein
   // Panel sichtbar nur wenn: info=true UND infoCollapsed=false
   const panelShouldBeVisible = state.ui.info && !state.ui.infoCollapsed;
+  console.log(`[_syncInfoPanelVisibility] panelShouldBeVisible=${panelShouldBeVisible} (info=${state.ui.info} && !infoCollapsed=${!state.ui.infoCollapsed})`);
   
   if (panelShouldBeVisible) {
     // Panel soll sichtbar sein
+    console.log(`[_syncInfoPanelVisibility] Panel SICHTBAR: hidden-Klasse entfernen`);
     panel.classList.remove("hidden");
     tabBar.classList.remove("hidden");
   } else {
     // Panel soll versteckt sein
+    console.log(`[_syncInfoPanelVisibility] Panel VERSTECKT: hidden-Klasse hinzufügen`);
     panel.classList.add("hidden");
     // Tab-Leiste wird NUR versteckt wenn infoEnabled=false
     if (!state.ui.infoEnabled) {
+      console.log(`[_syncInfoPanelVisibility] Tab-Leiste VERSTECKT: infoEnabled=false`);
       tabBar.classList.add("hidden");
+    } else {
+      console.log(`[_syncInfoPanelVisibility] Tab-Leiste SICHTBAR: infoEnabled=true`);
     }
   }
   
@@ -1163,14 +1175,25 @@ if (mpvClickCatcher) {
       // Wenn Panel eingeblendet werden soll (visible=true) → auch aufklappen (infoCollapsed=false)
       // Wenn Panel ausgeblendet werden soll (visible=false) → infoCollapsed bleibt wie es ist
       const infoNextVisible = !state.ui.info;
+      console.log(`[Toggle-Debug] Info-Panel VOR Toggle: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
+      console.log(`[Toggle-Debug] Info-Panel NEXT: infoNextVisible=${infoNextVisible}`);
+      
       if (infoNextVisible && state.ui.infoCollapsed) {
         // Panel wird eingeblendet während eingeklappt → aufklappen
-        console.log("[Toggle] Info-Panel: einblenden + aufklappen (infoCollapsed war true)");
+        console.log("[Toggle-Debug] Info-Panel: infoNextVisible=true UND infoCollapsed=true → aufklappen!");
         state.ui.infoCollapsed = false;
+      } else if (infoNextVisible && !state.ui.infoCollapsed) {
+        console.log("[Toggle-Debug] Info-Panel: infoNextVisible=true UND infoCollapsed=false → bleibt aufgeklappt");
+      } else if (!infoNextVisible) {
+        console.log("[Toggle-Debug] Info-Panel: infoNextVisible=false → ausblenden, infoCollapsed bleibt " + state.ui.infoCollapsed);
       }
+      
+      console.log(`[Toggle-Debug] Info-Panel VOR setUI: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
       setUI("info", infoNextVisible);
+      console.log(`[Toggle-Debug] Info-Panel NACH setUI: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
       // WICHTIG: saveSession NACH setUI, damit infoCollapsed-Status gespeichert wird
       saveSession();
+      console.log("[Toggle-Debug] Info-Panel: saveSession() aufgerufen, Session gespeichert");
     }
     
     // Toggle OSD nur wenn enabled
@@ -1554,32 +1577,41 @@ console.log("[BOOT] renderer startup");
       console.log("[PANEL-TAB-BAR] Tab clicked:", panel, "active:", ptab.classList.contains("active"), "info:", state.ui.info, "infoCollapsed:", state.ui.infoCollapsed);
       // Klick auf bereits aktiven Tab → Panel eingeklappt/aufgeklappt (toggle infoCollapsed)
       if (ptab.classList.contains("active") && state.ui.info && !state.ui.infoCollapsed) {
-        console.log("[PANEL-TAB-BAR] Toggle panel collapsed (ein)");
+        console.log("[TAB-DEBUG] Szenario 1: Tab aktiv + info=true + infoCollapsed=false → einklappen");
+        console.log("[TAB-DEBUG] VOR: infoCollapsed=false");
         // WICHTIG: Nur infoCollapsed setzen, info und infoEnabled NICHT ändern!
         // Tab-Leiste bleibt sichtbar weil infoEnabled=true bleibt
         state.ui.infoCollapsed = true;  // Einklappen (nicht schließen!)
+        console.log("[TAB-DEBUG] NACH: infoCollapsed=true");
         _syncInfoPanelVisibility();      // Sync DOM
         saveSession();
+        console.log("[TAB-DEBUG] Session gespeichert");
         return;
       }
       // Panel aufgeklappt wenn eingeklappt - aber NUR wenn info=true
       if (ptab.classList.contains("active") && state.ui.info && state.ui.infoCollapsed) {
-        console.log("[PANEL-TAB-BAR] Toggle panel expanded (auf)");
+        console.log("[TAB-DEBUG] Szenario 2: Tab aktiv + info=true + infoCollapsed=true → aufklappen");
+        console.log("[TAB-DEBUG] VOR: infoCollapsed=true");
         state.ui.infoCollapsed = false;  // Aufklappen
+        console.log("[TAB-DEBUG] NACH: infoCollapsed=false");
         _syncInfoPanelVisibility();      // Sync DOM
         saveSession();
+        console.log("[TAB-DEBUG] Session gespeichert");
         return;
       }
       // Panel öffnen falls zu - aber NUR wenn infoEnabled=true (Strict Mode)
       if (!state.ui.info && state.ui.infoEnabled) {
-        console.log("[PANEL-TAB-BAR] Open panel (infoEnabled=true)");
+        console.log("[TAB-DEBUG] Szenario 3: Tab aktiv + info=false + infoEnabled=true → Panel öffnen + aufklappen");
+        console.log("[TAB-DEBUG] VOR: info=false, infoCollapsed=" + state.ui.infoCollapsed);
         state.ui.info = true;         // Open panel (infoEnabled already true)
         state.ui.infoCollapsed = false;  // Und aufgeklappt
+        console.log("[TAB-DEBUG] NACH: info=true, infoCollapsed=false");
         setUI("info", true);
         saveSession();
+        console.log("[TAB-DEBUG] Session gespeichert");
         renderSettingsMenu();
       } else if (!state.ui.info && !state.ui.infoEnabled) {
-        console.log("[PANEL-TAB-BAR] Cannot open panel: infoEnabled=false (Strict Mode - panel disabled)");
+        console.log("[TAB-DEBUG] Szenario 4: Panel geschlossen und infoEnabled=false (Strict Mode - panel disabled)");
         return;
       }
       // Tab wechseln + merken
