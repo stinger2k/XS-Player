@@ -1130,17 +1130,22 @@ function toggleUI(key) { setUI(key, !state.ui[key]); }
 function setUIProtectOverlay(key, visible) {
   // Speichere Overlay-State BEVOR setUI aufgerufen wird
   const overlayWasVisible = !$("player-overlay").classList.contains("hidden");
-  console.log(`[setUIProtectOverlay] BEFORE: ${key}=${visible}, overlay was visible=${overlayWasVisible}`);
+  console.log(`[setUIProtectOverlay-START] ${key}=${visible}, overlay was visible=${overlayWasVisible}`);
   
   // Führe setUI aus
   setUI(key, visible);
   
-  // Stelle Overlay-State wieder her wenn es vorher sichtbar war
+  // WICHTIG: setUI hat interne Timeouts (bis zu 120ms für Info-Panel)
+  // Daher müssen wir DEUTLICH länger warten bevor wir Overlay-State restorieren
+  // 200ms ist sicher größer als alle inneren setUI-Timeouts
   if (overlayWasVisible) {
-    console.log(`[setUIProtectOverlay] AFTER: restoring overlay visibility`);
-    $("player-overlay").classList.remove("hidden");
-    // Optional: Bounds neu berechnen nach UI-Change
-    setTimeout(updateOverlayPosition.bind(null, _lastMpvBounds.x, _lastMpvBounds.y, _lastMpvBounds.width, _lastMpvBounds.height), 50);
+    setTimeout(() => {
+      console.log(`[setUIProtectOverlay-RESTORE] restoring overlay visibility after UI changes complete`);
+      // Stelle sicher dass Overlay sichtbar ist
+      $("player-overlay").classList.remove("hidden");
+      // Und aktualisiere Position
+      updateOverlayPosition(_lastMpvBounds.x, _lastMpvBounds.y, _lastMpvBounds.width, _lastMpvBounds.height);
+    }, 200);
   }
 }
 
