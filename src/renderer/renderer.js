@@ -1497,6 +1497,21 @@ console.log("[BOOT] renderer startup");
     await loadProfilesFromDisk();
     updateLogTabVisibility();
     const session = loadSession();
+    
+    // KRITISCH: Lese aktuellen windowDecoration Status vom Main-Process
+    // Dies ist die "Source of Truth" - sollte mit window-state.json synchron sein
+    try {
+      const decorationStateFromMain = await api.getWindowDecorationState();
+      state.windowDecoration = decorationStateFromMain;
+      console.log(`[BOOT] windowDecoration loaded from Main-Process: ${state.windowDecoration}`);
+    } catch (err) {
+      console.warn(`[BOOT] Failed to get windowDecoration from Main-Process, using localStorage:`, err);
+      // Fallback zu localStorage wenn IPC fehlschlägt
+      if (session) {
+        state.windowDecoration = session.windowDecoration !== false;
+      }
+    }
+    
     updateWindowDecorationDragState();
     if (session) {
       api.setWindowDecoration(state.windowDecoration).catch(() => {});

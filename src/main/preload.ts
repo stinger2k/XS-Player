@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getWindowBounds: ()                          => ipcRenderer.invoke("window:getBounds"),
   setWindowBounds: (b: { x: number; y: number; width: number; height: number }) => ipcRenderer.invoke("window:setBounds", b),
   setWindowPosition: (x: number, y: number)    => ipcRenderer.invoke("window:setPosition", x, y),
+  getWindowDecorationState: ()                 => ipcRenderer.invoke("window:getDecoration"),
 
   // MPV Events
   onPlaying:   (cb: (d: any) => void) => ipcRenderer.on("mpv:playing",    (_, d) => cb(d)),

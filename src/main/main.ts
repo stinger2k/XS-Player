@@ -1168,6 +1168,12 @@ ipcMain.handle("window:setDecoration", (_, enabled: boolean) => {
   }
   return enabled;
 });
+ipcMain.handle("window:getDecoration", () => {
+  // Lese aktuellen Status aus gecachtem window-state
+  const state = _windowStateCached;
+  console.log("[IPC] window:getDecoration → " + (state.windowDecoration !== false));
+  return state.windowDecoration !== false;
+});
 ipcMain.handle("window:minimize", () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize(); });
 ipcMain.handle("window:maximize", () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize(); } });
 ipcMain.handle("window:close",    () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close(); });
