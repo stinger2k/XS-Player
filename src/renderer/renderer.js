@@ -1564,38 +1564,43 @@ console.log("[BOOT] renderer startup");
     if (ptab) {
       const panel = ptab.dataset.panel;
       console.log("[PANEL-TAB-BAR] Tab clicked:", panel, "active:", ptab.classList.contains("active"), "info:", state.ui.info, "infoCollapsed:", state.ui.infoCollapsed);
-      // Klick auf bereits aktiven Tab → Panel eingeklappt/aufgeklappt (toggle infoCollapsed)
-      if (ptab.classList.contains("active") && state.ui.info && !state.ui.infoCollapsed) {
-        console.log("[TAB-DEBUG] Szenario 1: Tab aktiv + info=true + infoCollapsed=false → einklappen");
+      
+      // Klick auf bereits angezeigten Panel Tab → Panel eingeklappt/aufgeklappt (toggle infoCollapsed)
+      // WICHTIG: Checke state.activePanel, nicht die DOM-Klasse (die wird erst später gesetzt!)
+      if (panel === state.activePanel && state.ui.info && !state.ui.infoCollapsed) {
+        console.log("[TAB-DEBUG] Szenario 1: Tab ist aktuell aktiv + info=true + infoCollapsed=false → einklappen");
         console.log("[TAB-DEBUG] VOR: infoCollapsed=false");
         // WICHTIG: Nur infoCollapsed setzen, info und infoEnabled NICHT ändern!
         // Tab-Leiste bleibt sichtbar weil infoEnabled=true bleibt
         state.ui.infoCollapsed = true;  // Einklappen (nicht schließen!)
         console.log("[TAB-DEBUG] NACH: infoCollapsed=true");
         _syncInfoPanelVisibility();      // Sync DOM
+        sendBounds();                    // Bounds neu berechnen!
         saveSession();
         console.log("[TAB-DEBUG] Session gespeichert");
         return;
       }
       // Panel aufgeklappt wenn eingeklappt - aber NUR wenn info=true
-      if (ptab.classList.contains("active") && state.ui.info && state.ui.infoCollapsed) {
-        console.log("[TAB-DEBUG] Szenario 2: Tab aktiv + info=true + infoCollapsed=true → aufklappen");
+      if (panel === state.activePanel && state.ui.info && state.ui.infoCollapsed) {
+        console.log("[TAB-DEBUG] Szenario 2: Tab ist aktuell aktiv + info=true + infoCollapsed=true → aufklappen");
         console.log("[TAB-DEBUG] VOR: infoCollapsed=true");
         state.ui.infoCollapsed = false;  // Aufklappen
         console.log("[TAB-DEBUG] NACH: infoCollapsed=false");
         _syncInfoPanelVisibility();      // Sync DOM
+        sendBounds();                    // Bounds neu berechnen!
         saveSession();
         console.log("[TAB-DEBUG] Session gespeichert");
         return;
       }
       // Panel öffnen falls zu - aber NUR wenn infoEnabled=true (Strict Mode)
       if (!state.ui.info && state.ui.infoEnabled) {
-        console.log("[TAB-DEBUG] Szenario 3: Tab aktiv + info=false + infoEnabled=true → Panel öffnen + aufklappen");
+        console.log("[TAB-DEBUG] Szenario 3: Panel geschlossen + infoEnabled=true → Panel öffnen + aufklappen");
         console.log("[TAB-DEBUG] VOR: info=false, infoCollapsed=" + state.ui.infoCollapsed);
         state.ui.info = true;         // Open panel (infoEnabled already true)
         state.ui.infoCollapsed = false;  // Und aufgeklappt
         console.log("[TAB-DEBUG] NACH: info=true, infoCollapsed=false");
         setUI("info", true);
+        sendBounds();                    // Bounds neu berechnen!
         saveSession();
         console.log("[TAB-DEBUG] Session gespeichert");
         renderSettingsMenu();
