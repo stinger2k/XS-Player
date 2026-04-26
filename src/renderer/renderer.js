@@ -1220,6 +1220,10 @@ document.addEventListener("keydown", (e) => {
     if (!state.ui.sidebarEnabled) {
       console.log("[HOTKEY-ALT+F5] Sidebar disabled, hiding all UI elements");
       
+      // Überprüfe ob Overlay sichtbar ist (mpv wurde durch Stop versteckt)
+      const overlayVisible = !$("player-overlay").classList.contains("hidden");
+      console.log(`[HOTKEY-ALT+F5] Overlay visible (mpv hidden): ${overlayVisible}`);
+      
       // Alle sichtbaren UI-Elemente ausblenden (aber NICHT enabled Flags ändern!)
       state.ui.sidebar = false;
       state.ui.info = false;
@@ -1232,11 +1236,27 @@ document.addEventListener("keydown", (e) => {
       saveSession();
       renderSettingsMenu();
       
+      // Wenn Overlay sichtbar war, stelle sicher dass es sichtbar bleibt
+      if (overlayVisible) {
+        console.log(`[HOTKEY-ALT+F5] Overlay will remain visible (keeping mpv in Stop state)`);
+        // Stelle sicher dass das Overlay nicht versteckt wird
+        $("player-overlay").classList.remove("hidden");
+      }
+      
       // Nach 10ms: Toggle ausführen
       setTimeout(() => {
         console.log("[HOTKEY-ALT+F5] After 10ms - toggling sidebar");
         state.ui.sidebar = !state.ui.sidebar;
         setUI("sidebar", state.ui.sidebar);
+        
+        // Nach setUI: Overlay-Zustand wenn nötig restore
+        if (overlayVisible) {
+          console.log(`[HOTKEY-ALT+F5] After toggle - restoring Overlay visibility`);
+          $("player-overlay").classList.remove("hidden");
+          // Stelle sicher dass Bounds aktualisiert werden damit Overlay zentriert bleibt
+          setTimeout(sendBounds, 50);
+        }
+        
         saveSession();
         renderSettingsMenu();
       }, 10);
