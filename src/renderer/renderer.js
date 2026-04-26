@@ -1484,11 +1484,11 @@ console.log("[BOOT] renderer startup");
       // Klick auf bereits aktiven Tab → Panel zuklappen/aufklappen (toggle)
       if (ptab.classList.contains("active") && state.ui.info) {
         console.log("[PANEL-TAB-BAR] Toggle panel closed");
-        state.ui.infoEnabled = false;  // Sync: setze auch infoEnabled
-        state.ui.info = false;         // Close panel
-        setUI("info", false, { keepTabBar: true });  // Tab-Leiste bleibt sichtbar
+        // WICHTIG: Nur Panel schließen, infoEnabled NICHT ändern!
+        // Tab-Leiste bleibt sichtbar weil infoEnabled=true bleibt
+        state.ui.info = false;         // Close panel only
+        setUI("info", false);          // Benutze Standard-Logik (prüft infoEnabled)
         saveSession();
-        renderSettingsMenu();
         return;
       }
       // Panel öffnen falls zu - aber NUR wenn infoEnabled=true (Strict Mode)
