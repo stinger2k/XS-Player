@@ -1050,8 +1050,10 @@ function setUI(key, visible, options = {}) {
       setTimeout(() => {
         console.log(`[setUI-info] Adding hidden class after 120ms`);
         panel.classList.add("hidden");
-        if (!options.keepTabBar) {
-          tabBar.classList.add("hidden");  // Tab-Leiste verstecken (außer keepTabBar=true)
+        // Tab-Leiste wird NUR versteckt wenn infoEnabled=false (Settings-Menü unchecked)
+        // Sonst bleibt sie sichtbar, auch wenn Info-Panel eingefaltet ist
+        if (!state.ui.infoEnabled) {
+          tabBar.classList.add("hidden");  // Tab-Leiste verstecken nur wenn disabled
         }
         sendBounds();
       }, 120);
