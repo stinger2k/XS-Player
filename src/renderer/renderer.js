@@ -317,7 +317,7 @@ const state = {
   ui: {
     sidebar: false, sidebarEnabled: true,         // visible, checkbox status
     sidebarCollapsed: false,                      // collapsed by X-button (independent of toggle state)
-    info: false, infoEnabled: true,               // visible, checkbox status
+    info: true, infoEnabled: true,                // visible, checkbox status (START WITH VISIBLE!)
     infoCollapsed: false,                         // collapsed by tab-click (independent of info flag)
     controls: false, controlsEnabled: true,       // visible, checkbox status
     osd: true, osdEnabled: true,                  // visible, checkbox status
@@ -1718,15 +1718,21 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     // UI-Einstellungen anwenden basierend auf geladenem Session-State
     // Beachte: Wenn enabled=false, dann Element verstecken (ignoriere visible Wert)
     // Wenn enabled=true, dann basierend auf visible anzeigen/verstecken
+    console.log("[INIT-UI] Initial UI setup BEFORE setUI calls:", {
+      sidebarEnabled: state.ui.sidebarEnabled, sidebar: state.ui.sidebar,
+      infoEnabled: state.ui.infoEnabled, info: state.ui.info,
+      controlsEnabled: state.ui.controlsEnabled, controls: state.ui.controls,
+      osdEnabled: state.ui.osdEnabled, osd: state.ui.osd
+    });
     setUI("sidebar", state.ui.sidebarEnabled && state.ui.sidebar);
     setUI("info", state.ui.infoEnabled && state.ui.info);
+    console.log("[INIT-UI] After setUI info:", { infoEnabled: state.ui.infoEnabled, info: state.ui.info });
     setUI("controls", state.ui.controlsEnabled && state.ui.controls);
     setUI("osd", state.ui.osdEnabled && state.ui.osd);
     
     // KRITISCH: Nach Screen-Wechsel und UI-Layout-Änderungen neue Bounds berechnen
     // Ohne sendBounds() sind _lastMpvBounds veraltet und Overlays falsch positioniert
     setTimeout(sendBounds, 50);
-    setUI("osd", state.ui.osdEnabled && state.ui.osd);
     
     // Passe Sidebar-Breite an wenn Tabs nicht passen
     setTimeout(adjustSidebarForTabs, 100);
@@ -1838,15 +1844,15 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
           }
 
           if (resumed) {
-            setUI("info", state.ui.info);  // Use current state, not always true!
+            console.log("[ASYNC-INIT] After resume - NO setUI call (already done at start)");
             if (state.activePanel) switchPanel(state.activePanel);
           } else {
-            // Wenn nicht resumed, trotzdem UI-State aktualisieren (für Konsistenz)
-            setUI("info", state.ui.info);
+            // Wenn nicht resumed, UI-State wurde bereits beim Connect gesetzt - nicht nochmal ändern
+            console.log("[ASYNC-INIT] No resume - UI state already initialized");
           }
         } else {
           // resumeEnabled=false: Keine Kategorieauswahl, nur Kanalliste anzeigen
-          setUI("info", state.ui.info);
+          console.log("[ASYNC-INIT] resumeEnabled=false - UI state already initialized");
         }
       } catch (err) {
         console.error("[LOGIN] channel load failed", err);
