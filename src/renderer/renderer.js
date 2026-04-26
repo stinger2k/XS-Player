@@ -1226,7 +1226,7 @@ function sendBounds() {
   
   // Lese tatsächliche Info-Panel-Höhe aus CSS-Variable (nicht hardcodiert!)
   let infoH = 0;
-  if (state.ui.info) {
+  if (state.ui.info && !state.ui.infoCollapsed) {
     const cssVar = getComputedStyle(document.documentElement).getPropertyValue("--info-h").trim();
     const match = cssVar.match(/^([0-9.]+)(px)?$/);
     infoH = match ? parseFloat(match[1]) : 238;
@@ -1234,10 +1234,10 @@ function sendBounds() {
   
   // Berechne Bottom-Heights basierend auf SICHTBAREM Status
   // Controls-Bar: nur wenn state.ui.controls === true
-  // Tab-Leiste: nur wenn state.ui.infoEnabled === true (folgt infoEnabled, nicht info!)
-  // WICHTIG: Wenn Tab-Klick → info=false aber infoEnabled=true → Leiste bleibt sichtbar!
+  // Tab-Leiste: nur wenn state.ui.infoEnabled === true UND infoCollapsed === false
+  // WICHTIG: Wenn Panel eingeklappt (infoCollapsed=true) → Tab-Leiste zählt nicht zur Höhe!
   const ctrlH = state.ui.controls ? 52 : 0;
-  const tabH = state.ui.infoEnabled ? 34 : 0;
+  const tabH = state.ui.infoEnabled && !state.ui.infoCollapsed ? 34 : 0;
   
   const bottomH = ctrlH + tabH + infoH;
   const x = sidebarW;
