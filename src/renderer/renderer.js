@@ -1060,11 +1060,6 @@ function setUI(key, visible, options = {}) {
       panel.classList.remove("open", "controls-hidden");
       tabBar.classList.remove("controls-hidden");
       
-      // KRITISCH: sendBounds SOFORT aufrufen nach dem Panel visuell schließt (nicht nach 120ms!)
-      // Wenn Panel eingeklappt ist (infoCollapsed=true), ändert sich die Höhe nicht um 238px sondern um 0px
-      // Also: bounds sofort aktualisieren um schwarzen Streifen zu vermeiden
-      sendBounds();
-      
       setTimeout(() => {
         console.log(`[setUI-info-HIDDEN-AFTER-120MS] hidden-Klasse hinzugefügt, infoCollapsed=${state.ui.infoCollapsed}`);
         panel.classList.add("hidden");
@@ -1076,6 +1071,9 @@ function setUI(key, visible, options = {}) {
         } else {
           console.log(`[setUI-info-TABBAR-KEEP] Tab-Leiste sichtbar: infoEnabled=true AND info=true`);
         }
+        // WICHTIG: sendBounds() NACH Tab-Leiste verstecken!
+        // Nur so wird tab=0 in der Berechnung berücksichtigt
+        sendBounds();
       }, 120);
     }
     // Icon-Visuals nicht mehr hier setzen - wird von updateToggleIconVisuals() gemacht
