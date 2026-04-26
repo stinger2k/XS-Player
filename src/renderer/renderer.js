@@ -1138,7 +1138,14 @@ if (mpvClickCatcher) {
     
     // Toggle Sidebar nur wenn enabled
     if (state.ui.sidebarEnabled) {
+      // Wenn Sidebar eingeblendet werden soll (visible=true) → auch aufklappen (sidebarCollapsed=false)
+      // Wenn Sidebar ausgeblendet werden soll (visible=false) → sidebarCollapsed bleibt wie es ist
       const sidebarNextVisible = !state.ui.sidebar;
+      if (sidebarNextVisible && state.ui.sidebarCollapsed) {
+        // Sidebar wird eingeblendet während eingeklappt → aufklappen
+        console.log("[Toggle] Sidebar: einblenden + aufklappen (sidebarCollapsed war true)");
+        state.ui.sidebarCollapsed = false;
+      }
       setUI("sidebar", sidebarNextVisible);
     }
     
@@ -1150,7 +1157,14 @@ if (mpvClickCatcher) {
     
     // Toggle Info-Panel nur wenn enabled
     if (state.ui.infoEnabled) {
+      // Wenn Panel eingeblendet werden soll (visible=true) → auch aufklappen (infoCollapsed=false)
+      // Wenn Panel ausgeblendet werden soll (visible=false) → infoCollapsed bleibt wie es ist
       const infoNextVisible = !state.ui.info;
+      if (infoNextVisible && state.ui.infoCollapsed) {
+        // Panel wird eingeblendet während eingeklappt → aufklappen
+        console.log("[Toggle] Info-Panel: einblenden + aufklappen (infoCollapsed war true)");
+        state.ui.infoCollapsed = false;
+      }
       setUI("info", infoNextVisible);
     }
     
