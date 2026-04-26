@@ -588,6 +588,7 @@ function loadSession() {
       state.volume = Number.isFinite(data.volume) ? data.volume : state.volume;
       state.showLogTabs = data.showLogTabs !== false;
       state.windowDecoration = data.windowDecoration !== false;
+      console.log(`[loadSession] Loaded windowDecoration: data.windowDecoration=${data.windowDecoration}, state.windowDecoration=${state.windowDecoration}`);
       state.windowBounds = data.windowBounds || null;
       state.fontScale = data.fontScale || 1.0;
       state.imageScale = data.imageScale || 1.0;
@@ -596,8 +597,12 @@ function loadSession() {
         data.mode = "live";
       }
       return data;
+    } else {
+      console.log(`[loadSession] No localStorage entry for ${key}, using defaults (windowDecoration=true)`);
     }
-  } catch {}
+  } catch (e) {
+    console.warn(`[loadSession] Parse error for ${key}:`, e);
+  }
   return null;
 }
 
