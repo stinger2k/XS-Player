@@ -1178,6 +1178,12 @@ if (mpvClickCatcher) {
       console.log(`[Toggle-Debug] Info-Panel NEXT: infoNextVisible=${infoNextVisible}`);
       console.log(`[Toggle-Debug] WICHTIG: infoCollapsed wird NICHT geändert - nur info!`);
       console.log(`[Toggle-Debug] Info-Panel VOR setUI: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
+      
+      // Wenn Panel geöffnet wird (infoNextVisible=true), aufgeklappt öffnen
+      if (infoNextVisible) {
+        state.ui.infoCollapsed = false;
+      }
+      
       setUI("info", infoNextVisible);
       console.log(`[Toggle-Debug] Info-Panel NACH setUI: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
       // WICHTIG: saveSession NACH setUI, damit Status gespeichert wird
@@ -1620,8 +1626,13 @@ console.log("[BOOT] renderer startup");
     console.log("[PANEL-TAB-BAR] Toggle icon/empty area clicked");
     
     state.ui.info = !state.ui.info;
-    console.log(`[PANEL-TAB-BAR] Toggle: info=${state.ui.info}, infoEnabled=${state.ui.infoEnabled}`);
+    // WICHTIG: Wenn Panel geöffnet wird, aufgeklappt öffnen (nicht eingeklappt)
+    if (state.ui.info) {
+      state.ui.infoCollapsed = false;
+    }
+    console.log(`[PANEL-TAB-BAR] Toggle: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}, infoEnabled=${state.ui.infoEnabled}`);
     setUI("info", state.ui.info);
+    sendBounds();  // Bounds neu berechnen wenn Toggle sich ändert
     saveSession();
     renderSettingsMenu();
   });
