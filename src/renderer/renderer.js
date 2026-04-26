@@ -991,7 +991,7 @@ function setSidebarOpen(open) {
   setTimeout(sendBounds, 50);
 }
 
-function setUI(key, visible) {
+function setUI(key, visible, options = {}) {
   state.ui[key] = visible;
   if (key === "sidebar") {
     // When toggling sidebar, reset the collapsed state (X-button can now expand it again)
@@ -1050,7 +1050,9 @@ function setUI(key, visible) {
       setTimeout(() => {
         console.log(`[setUI-info] Adding hidden class after 120ms`);
         panel.classList.add("hidden");
-        tabBar.classList.add("hidden");  // Tab-Leiste verstecken
+        if (!options.keepTabBar) {
+          tabBar.classList.add("hidden");  // Tab-Leiste verstecken (außer keepTabBar=true)
+        }
         sendBounds();
       }, 120);
     }
@@ -1481,7 +1483,7 @@ console.log("[BOOT] renderer startup");
         console.log("[PANEL-TAB-BAR] Toggle panel closed");
         state.ui.infoEnabled = false;  // Sync: setze auch infoEnabled
         state.ui.info = false;         // Close panel
-        setUI("info", false);
+        setUI("info", false, { keepTabBar: true });  // Tab-Leiste bleibt sichtbar
         saveSession();
         renderSettingsMenu();
         return;
