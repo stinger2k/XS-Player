@@ -997,6 +997,8 @@ function setUI(key, visible, options = {}) {
     // When toggling sidebar, reset the collapsed state (X-button can now expand it again)
     state.ui.sidebarCollapsed = false;
     updateSidebarVisibility();
+    // Konsistenz: Info-Panel Sichtbarkeit nach Sidebar-Toggle synchronisieren
+    _syncInfoPanelVisibility();
   } else if (key === "controls") {
     // Controls-Bar Sichtbarkeit steuern
     const controlsBar = $("controls-bar");
@@ -1023,7 +1025,11 @@ function setUI(key, visible, options = {}) {
     // Sidebar-Position anpassen: wenn OSD sichtbar, dann nach unten rücken
     $("sidebar").classList.toggle("osd-visible", visible);
     // WICHTIG: Genug Zeit für DOM-Reflow nach CSS-Änderungen
-    setTimeout(sendBounds, 50);
+    // Konsistenz: Info-Panel Sichtbarkeit nach OSD-Toggle synchronisieren
+    setTimeout(() => {
+      sendBounds();
+      _syncInfoPanelVisibility();
+    }, 50);
   } else if (key === "info") {
     console.log(`[setUI-info] Setting info panel to visible=${visible}`);
     const panel = $("info-panel");
@@ -1060,6 +1066,37 @@ function setUI(key, visible, options = {}) {
     }
     const icon = $("panel-toggle-icon");
     if (icon) icon.textContent = visible ? "▼" : "▲";
+  }
+}
+
+// Synchronisiere Info-Panel Sichtbarkeit mit state.ui.info nach anderen UI-Toggles
+function _syncInfoPanelVisibility() {
+  const panel = $("info-panel");
+  const tabBar = $("panel-tab-bar");
+  
+  if (!panel || !tabBar) return;
+  
+  // Info-Panel .hidden Klasse muss mit state.ui.info synchronisiert sein
+  if (state.ui.info) {
+    // Panel soll sichtbar sein
+    panel.classList.remove("hidden");
+    tabBar.classList.remove("hidden");
+  } else {
+    // Panel soll versteckt sein
+    panel.classList.add("hidden");
+    // Tab-Leiste wird NUR versteckt wenn infoEnabled=false
+    if (!state.ui.infoEnabled) {
+      tabBar.classList.add("hidden");
+    }
+  }
+  
+  // Stelle sicher, dass controls-hidden Klasse konsistent ist
+  if (state.ui.info && !state.ui.controls) {
+    panel.classList.add("controls-hidden");
+    tabBar.classList.add("controls-hidden");
+  } else if (state.ui.info && state.ui.controls) {
+    panel.classList.remove("controls-hidden");
+    tabBar.classList.remove("controls-hidden");
   }
 }
 
