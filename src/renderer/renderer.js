@@ -2230,7 +2230,7 @@ function updateSettingsCheckboxStates() {
     
     const oldState = input.checked;
     input.checked = shouldBeChecked;
-    if (settingId === "info" || settingId === "sidebar") {
+    if (settingId === "info" || settingId === "sidebar" || settingId === "window-dec" || settingId === "controls" || settingId === "resume-auto") {
       console.log(`[updateSettingsCheckboxStates] ${settingId}: ${oldState} → ${shouldBeChecked}`);
     }
   });
@@ -2284,8 +2284,13 @@ function renderSettingsMenu() {
       if (item.id === "sidebar" && !isActive) {
         label += ` <span style="color: #e05252; font-weight: bold;">[Alt+F5]</span>`;
       }
+      // Debug-Logs für alle checkbox types
       if (item.id === "controls") {
         console.log(`[renderSettingsMenu] HTML generation controls: isActive=${isActive}, will render checked=${isActive ? "yes" : "no"}`);
+      } else if (item.id === "window-dec") {
+        console.log(`[renderSettingsMenu] HTML generation window-dec: isActive=${isActive}, state.windowDecoration=${state.windowDecoration}, will render checked=${isActive ? "yes" : "no"}`);
+      } else if (item.id === "sidebar" || item.id === "info" || item.id === "osd" || item.id === "resume-auto" || item.id === "debug-tabs") {
+        console.log(`[renderSettingsMenu] HTML generation ${item.id}: isActive=${isActive}, will render checked=${isActive ? "yes" : "no"}`);
       }
       return `<label class="settings-checkbox" data-setting-id="${item.id}">
         <input type="checkbox" ${isActive ? "checked" : ""} />
