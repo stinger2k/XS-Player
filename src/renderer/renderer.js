@@ -1145,6 +1145,12 @@ if (mpvClickCatcher) {
       const infoNextVisible = !state.ui.info;
       setUI("info", infoNextVisible);
     }
+    
+    // Toggle OSD nur wenn enabled
+    if (state.ui.osdEnabled) {
+      const osdNextVisible = !state.ui.osd;
+      setUI("osd", osdNextVisible);
+    }
   });
   mpvClickCatcher.addEventListener("contextmenu", e => {
     e.preventDefault();
