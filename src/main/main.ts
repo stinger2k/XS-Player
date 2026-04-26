@@ -848,13 +848,22 @@ class MpvManager {
       const pid  = proc?.pid;
       this.process = null; this.existingPid = null; this.mpvHwnd = null; this.embedded = false;
       if (this.initAbort) { this.initAbort.abort(); this.initAbort = null; }
-      if (!proc || !pid) return resolve();
+      if (!proc || !pid) {
+        // Falls kein Process vorhanden: Alle mpv.exe Prozesse killen
+        try { execSync("taskkill /IM mpv.exe /F /T", { windowsHide: true, timeout: 3000, stdio: "ignore" } as any); } catch {}
+        return resolve();
+      }
       let done = false;
       const finish = () => { if (!done) { done = true; resolve(); } };
       proc.once("exit", finish);
       this.sendIpc({ command: ["quit"] });
       setTimeout(() => {
-        try { execSync("taskkill /PID " + pid + " /F /T", { windowsHide: true, timeout: 3000, stdio: "ignore" } as any); } catch {}
+        try { 
+          // Kill spezifische PID
+          execSync("taskkill /PID " + pid + " /F /T", { windowsHide: true, timeout: 3000, stdio: "ignore" } as any);
+          // Zusätzlich alle mpv.exe Prozesse killieren
+          execSync("taskkill /IM mpv.exe /F /T", { windowsHide: true, timeout: 3000, stdio: "ignore" } as any);
+        } catch {}
         finish();
       }, 1000);
     });
@@ -957,7 +966,14 @@ function createWindow() {
     // mpv persistent starten und einbetten
     mpv.init();
   });
-  mainWindow.on("closed", async () => { await mpv.quit(); mainWindow = null; });
+  mainWindow.on("closed", async () => { 
+    // Sofort mpv.quit() aufrufen und dann app.quit()
+    await mpv.quit(); 
+    mainWindow = null;
+    // Stelle sicher dass die App beendet wird (nicht nur Fenster schließen)
+    console.log("[MAIN] window-closed: Triggering app.quit()");
+    app.quit();
+  });
 
   const notify = () => {
     mainWindow?.webContents.send("mpv:resize");
@@ -1059,13 +1075,37 @@ app.whenReady().then(async () => {
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 app.on("before-quit", async () => {
+  console.log("[MAIN] before-quit: Cleaning up resources");
   // Speichere finale Window-State vor Quit
   if (mainWindow && !mainWindow.isDestroyed()) {
     const bounds = mainWindow.getBounds();
     // WICHTIG: Merge mit aktueller windowDecoration um Konsistenz zu bewahren
     saveWindowState({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, windowDecoration: _windowStateCached.windowDecoration });
   }
-  await mpv.quit();
+  
+  // Warte auf mpv.quit() mit Timeout um Race Conditions zu vermeiden
+  const quitPromise = mpv.quit();
+  
+  // Maximum 2 Sekunden für mpv.quit()
+  await new Promise(resolve => {
+    setTimeout(() => {
+      console.log("[MAIN] mpv.quit() timeout exceeded");
+      resolve(null);
+    }, 2000);
+    quitPromise.then(() => {
+      console.log("[MAIN] mpv.quit() completed");
+      resolve(null);
+    }).catch(() => {
+      console.log("[MAIN] mpv.quit() error caught");
+      resolve(null);
+    });
+  });
+  
+  // Stelle zusätzlich sicher dass alle mpv.exe Prozesse getötet werden
+  try { 
+    console.log("[MAIN] Force-killing all mpv.exe processes");
+    execSync("taskkill /IM mpv.exe /F /T", { windowsHide: true, timeout: 2000, stdio: "ignore" } as any); 
+  } catch {}
 });
 
 // ─── IPC ──────────────────────────────────────────────────────────────────────
