@@ -932,6 +932,7 @@ function createWindow() {
   // Lade gespeicherte Window-State vor Fenster-Erstellung (inkl. windowDecoration)
   const savedState = loadWindowState();
   const windowDecorationEnabled = savedState.windowDecoration !== false; // Default: true
+  console.log(`[WINDOW-CREATE] windowDecoration from window-state.json: ${savedState.windowDecoration}, computed: ${windowDecorationEnabled}`);
   
   const windowConfig: any = {
     minWidth: 900, minHeight: 600,
