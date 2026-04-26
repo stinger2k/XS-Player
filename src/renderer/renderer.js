@@ -1068,13 +1068,13 @@ function setUI(key, visible, options = {}) {
       setTimeout(() => {
         console.log(`[setUI-info-HIDDEN-AFTER-120MS] hidden-Klasse hinzugefügt, infoCollapsed=${state.ui.infoCollapsed}`);
         panel.classList.add("hidden");
-        // Tab-Leiste wird NUR versteckt wenn infoEnabled=false (Settings-Menü unchecked)
-        // Sonst bleibt sie sichtbar, auch wenn Info-Panel eingefaltet ist
-        if (!state.ui.infoEnabled) {
-          console.log(`[setUI-info-TABBAR-HIDE] infoEnabled=false → Tab-Leiste wird versteckt`);
-          tabBar.classList.add("hidden");  // Tab-Leiste verstecken nur wenn disabled
+        // Tab-Leiste wird versteckt wenn infoEnabled=false ODER info=false
+        // Wenn Panel geschlossen ist, gibt es nichts zu togglen → Tab-Leiste verstecken
+        if (!state.ui.infoEnabled || !state.ui.info) {
+          console.log(`[setUI-info-TABBAR-HIDE] Tab-Leiste wird versteckt: infoEnabled=${state.ui.infoEnabled} OR info=${state.ui.info}`);
+          tabBar.classList.add("hidden");
         } else {
-          console.log(`[setUI-info-TABBAR-KEEP] infoEnabled=true → Tab-Leiste bleibt sichtbar`);
+          console.log(`[setUI-info-TABBAR-KEEP] Tab-Leiste sichtbar: infoEnabled=true AND info=true`);
         }
       }, 120);
     }
@@ -1108,12 +1108,14 @@ function _syncInfoPanelVisibility() {
     // Panel soll versteckt sein
     console.log(`[_syncInfoPanelVisibility] Panel VERSTECKT: hidden-Klasse hinzufügen`);
     panel.classList.add("hidden");
-    // Tab-Leiste wird NUR versteckt wenn infoEnabled=false
-    if (!state.ui.infoEnabled) {
-      console.log(`[_syncInfoPanelVisibility] Tab-Leiste VERSTECKT: infoEnabled=false`);
+    // Tab-Leiste wird versteckt wenn:
+    // 1. infoEnabled=false (User hat es in Settings deaktiviert) ODER
+    // 2. info=false (Panel ist geschlossen - es gibt nichts zu togglen)
+    if (!state.ui.infoEnabled || !state.ui.info) {
+      console.log(`[_syncInfoPanelVisibility] Tab-Leiste VERSTECKT: infoEnabled=${state.ui.infoEnabled} OR info=${state.ui.info}`);
       tabBar.classList.add("hidden");
     } else {
-      console.log(`[_syncInfoPanelVisibility] Tab-Leiste SICHTBAR: infoEnabled=true`);
+      console.log(`[_syncInfoPanelVisibility] Tab-Leiste SICHTBAR: infoEnabled=true AND info=true`);
     }
   }
   
