@@ -1151,16 +1151,13 @@ if (mpvClickCatcher) {
     
     // Toggle Sidebar nur wenn enabled
     if (state.ui.sidebarEnabled) {
-      // Wenn Sidebar eingeblendet werden soll (visible=true) → auch aufklappen (sidebarCollapsed=false)
-      // Wenn Sidebar ausgeblendet werden soll (visible=false) → sidebarCollapsed bleibt wie es ist
+      // WICHTIG: Rechtsklick-Toggle ändert nur sidebar (sichtbarkeit), NICHT sidebarCollapsed!
+      // sidebarCollapsed wird nur von X-Button verwaltet (Einklappen/Aufklappen)
+      // Toggle = sichtbar/unsichtbar (sidebar flag)
+      // X-Button = eingeklappt/aufgeklappt (sidebarCollapsed flag)
       const sidebarNextVisible = !state.ui.sidebar;
-      if (sidebarNextVisible && state.ui.sidebarCollapsed) {
-        // Sidebar wird eingeblendet während eingeklappt → aufklappen
-        console.log("[Toggle] Sidebar: einblenden + aufklappen (sidebarCollapsed war true)");
-        state.ui.sidebarCollapsed = false;
-      }
       setUI("sidebar", sidebarNextVisible);
-      // WICHTIG: saveSession NACH setUI, damit sidebarCollapsed-Status gespeichert wird
+      // WICHTIG: saveSession NACH setUI, damit Status gespeichert wird
       saveSession();
     }
     
@@ -1172,26 +1169,18 @@ if (mpvClickCatcher) {
     
     // Toggle Info-Panel nur wenn enabled
     if (state.ui.infoEnabled) {
-      // Wenn Panel eingeblendet werden soll (visible=true) → auch aufklappen (infoCollapsed=false)
-      // Wenn Panel ausgeblendet werden soll (visible=false) → infoCollapsed bleibt wie es ist
+      // WICHTIG: Rechtsklick-Toggle ändert nur info (sichtbarkeit), NICHT infoCollapsed!
+      // infoCollapsed wird nur von Tab-Click verwaltet (Einklappen/Aufklappen)
+      // Toggle = sichtbar/unsichtbar (info flag)
+      // Tab-Click = eingeklappt/aufgeklappt (infoCollapsed flag)
       const infoNextVisible = !state.ui.info;
       console.log(`[Toggle-Debug] Info-Panel VOR Toggle: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
       console.log(`[Toggle-Debug] Info-Panel NEXT: infoNextVisible=${infoNextVisible}`);
-      
-      if (infoNextVisible && state.ui.infoCollapsed) {
-        // Panel wird eingeblendet während eingeklappt → aufklappen
-        console.log("[Toggle-Debug] Info-Panel: infoNextVisible=true UND infoCollapsed=true → aufklappen!");
-        state.ui.infoCollapsed = false;
-      } else if (infoNextVisible && !state.ui.infoCollapsed) {
-        console.log("[Toggle-Debug] Info-Panel: infoNextVisible=true UND infoCollapsed=false → bleibt aufgeklappt");
-      } else if (!infoNextVisible) {
-        console.log("[Toggle-Debug] Info-Panel: infoNextVisible=false → ausblenden, infoCollapsed bleibt " + state.ui.infoCollapsed);
-      }
-      
+      console.log(`[Toggle-Debug] WICHTIG: infoCollapsed wird NICHT geändert - nur info!`);
       console.log(`[Toggle-Debug] Info-Panel VOR setUI: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
       setUI("info", infoNextVisible);
       console.log(`[Toggle-Debug] Info-Panel NACH setUI: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
-      // WICHTIG: saveSession NACH setUI, damit infoCollapsed-Status gespeichert wird
+      // WICHTIG: saveSession NACH setUI, damit Status gespeichert wird
       saveSession();
       console.log("[Toggle-Debug] Info-Panel: saveSession() aufgerufen, Session gespeichert");
     }
