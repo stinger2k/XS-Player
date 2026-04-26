@@ -2310,11 +2310,15 @@ function renderSettingsMenu() {
           // Sidebar-Sichtbarkeit ändert sich NICHT durch Checkbox
           // (setUI wird NICHT aufgerufen - Sidebar behält ihren aktuellen Zustand)
         } else if (settingItem.stateKey === "info") {
-          // Checkbox controls both enabled and visible: checked = enable+open, unchecked = disable+close
+          // Settings-Checkbox kontrolliert infoEnabled (Aktivierung)
+          // Wenn eingeschaltet: info=true (Panel öffnen) + infoCollapsed=false (aufgeklappt)
+          // Wenn ausgeschaltet: info=false (Panel schließen) + infoCollapsed=false (für nächstes Öffnen)
           console.log(`[SETTINGS-INFO] Checkbox changed: isNowChecked=${isNowChecked}`);
           state.ui.infoEnabled = isNowChecked;
           state.ui.info = isNowChecked;
-          console.log(`[SETTINGS-INFO] State updated: infoEnabled=${state.ui.infoEnabled}, info=${state.ui.info}`);
+          // WICHTIG: Wenn User schaltet um, Panel sollte aufgeklappt sein (nicht eingeklappt)
+          state.ui.infoCollapsed = false;
+          console.log(`[SETTINGS-INFO] State updated: infoEnabled=${state.ui.infoEnabled}, info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
           setUI("info", isNowChecked);
           console.log(`[SETTINGS-INFO] setUI called with ${isNowChecked}`);
         } else if (settingItem.stateKey === "controls") {
