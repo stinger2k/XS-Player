@@ -615,7 +615,8 @@ class MpvManager {
         this.mpvHwnd = null;
         this.embedded = false;
         this._playing = false;
-        this._mpvHidden = false;
+        // WICHTIG: _mpvHidden NICHT zurücksetzen! Wenn mpv abstürzt, sollte Renderer-Overlay-State beibehalten werden
+        // _mpvHidden wird nur durch explicite showMpv()/stopStream() Aufrufe geändert
         this.electronHwndCache = null;
         this.stopParentCheck();
         this.emit("mpv:stopped", { code });
@@ -707,6 +708,7 @@ class MpvManager {
 
     // mpv nach stopStream wieder sichtbar machen
     if (this._mpvHidden && this.embedded) {
+      console.log(`[MPV] play: _mpvHidden was TRUE, calling showMpv() to restore mpv visibility`);
       this.showMpv();
     }
 
@@ -811,6 +813,7 @@ class MpvManager {
     this._playing = false;
     this.sendIpc({ command: ["set_property", "pause", true] });
     this._mpvHidden = true;
+    console.log(`[MPV] _mpvHidden set to TRUE (mpv hidden, Overlay visible)`);
     this.hideMpv();
     this.emit("mpv:stopped", { code: 0 });
   }
@@ -831,6 +834,7 @@ class MpvManager {
     console.log("[MPV] showMpv hwnd=" + this.mpvHwnd);
     if (!this.mpvHwnd) return;
     this._mpvHidden = false;
+    console.log(`[MPV] _mpvHidden set to FALSE (mpv visible, Overlay hidden)`);
     runPs([
       "Add-Type -Language CSharp -TypeDefinition @'",
       "using System; using System.Runtime.InteropServices;",
@@ -870,7 +874,11 @@ class MpvManager {
   }
 
   isReady(): boolean { return this.embedded && (!!this.process || !!this.existingPid); }
-  isMpvHidden(): boolean { return this._mpvHidden; }
+  isMpvHidden(): boolean { 
+    const hidden = this._mpvHidden;
+    console.log(`[MPV] isMpvHidden() → ${hidden}`);
+    return hidden; 
+  }
 }
 
 // ─── Electron App ─────────────────────────────────────────────────────────────
