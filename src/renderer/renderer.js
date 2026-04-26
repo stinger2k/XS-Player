@@ -1126,6 +1126,24 @@ function updateToggleIconVisuals() {
 
 function toggleUI(key) { setUI(key, !state.ui[key]); }
 
+// Wrapper für setUI() der player-overlay State schützt (wenn durch Stop versteckt)
+function setUIProtectOverlay(key, visible) {
+  // Speichere Overlay-State BEVOR setUI aufgerufen wird
+  const overlayWasVisible = !$("player-overlay").classList.contains("hidden");
+  console.log(`[setUIProtectOverlay] BEFORE: ${key}=${visible}, overlay was visible=${overlayWasVisible}`);
+  
+  // Führe setUI aus
+  setUI(key, visible);
+  
+  // Stelle Overlay-State wieder her wenn es vorher sichtbar war
+  if (overlayWasVisible) {
+    console.log(`[setUIProtectOverlay] AFTER: restoring overlay visibility`);
+    $("player-overlay").classList.remove("hidden");
+    // Optional: Bounds neu berechnen nach UI-Change
+    setTimeout(updateOverlayPosition.bind(null, _lastMpvBounds.x, _lastMpvBounds.y, _lastMpvBounds.width, _lastMpvBounds.height), 50);
+  }
+}
+
 /**
  * Aktualisiert Sidebar-Sichtbarkeit basierend auf toggle-state UND collapsed-state
  * Sidebar sichtbar = sidebar toggle aktiv UND nicht eingeklappt durch X-button
@@ -1159,7 +1177,7 @@ if (mpvClickCatcher) {
       // Toggle = sichtbar/unsichtbar (sidebar flag)
       // X-Button = eingeklappt/aufgeklappt (sidebarCollapsed flag)
       const sidebarNextVisible = !state.ui.sidebar;
-      setUI("sidebar", sidebarNextVisible);
+      setUIProtectOverlay("sidebar", sidebarNextVisible);
       // WICHTIG: saveSession NACH setUI, damit Status gespeichert wird
       saveSession();
     }
@@ -1167,7 +1185,7 @@ if (mpvClickCatcher) {
     // Toggle Controls nur wenn enabled
     if (state.ui.controlsEnabled) {
       const controlsNextVisible = !state.ui.controls;
-      setUI("controls", controlsNextVisible);
+      setUIProtectOverlay("controls", controlsNextVisible);
     }
     
     // Toggle Info-Panel nur wenn enabled
@@ -1182,7 +1200,7 @@ if (mpvClickCatcher) {
       console.log(`[Toggle-Debug] WICHTIG: infoCollapsed wird NICHT geändert - nur info!`);
       console.log(`[Toggle-Debug] Info-Panel VOR setUI: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
       
-      setUI("info", infoNextVisible);
+      setUIProtectOverlay("info", infoNextVisible);
       console.log(`[Toggle-Debug] Info-Panel NACH setUI: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
       // WICHTIG: saveSession NACH setUI, damit Status gespeichert wird
       saveSession();
@@ -1192,7 +1210,7 @@ if (mpvClickCatcher) {
     // Toggle OSD nur wenn enabled
     if (state.ui.osdEnabled) {
       const osdNextVisible = !state.ui.osd;
-      setUI("osd", osdNextVisible);
+      setUIProtectOverlay("osd", osdNextVisible);
     }
   });
   mpvClickCatcher.addEventListener("contextmenu", e => {
@@ -1230,9 +1248,9 @@ document.addEventListener("keydown", (e) => {
       // NICHT setzen: state.ui.infoEnabled = false;  (würde User blockieren Panel wiederzuöffnen)
       state.ui.controls = false;
       
-      setUI("sidebar", false);
-      setUI("info", false);
-      setUI("controls", false);
+      setUIProtectOverlay("sidebar", false);
+      setUIProtectOverlay("info", false);
+      setUIProtectOverlay("controls", false);
       saveSession();
       renderSettingsMenu();
       
@@ -1247,7 +1265,7 @@ document.addEventListener("keydown", (e) => {
       setTimeout(() => {
         console.log("[HOTKEY-ALT+F5] After 10ms - toggling sidebar");
         state.ui.sidebar = !state.ui.sidebar;
-        setUI("sidebar", state.ui.sidebar);
+        setUIProtectOverlay("sidebar", state.ui.sidebar);
         
         // Nach setUI: Overlay-Zustand wenn nötig restore
         if (overlayVisible) {
@@ -1642,7 +1660,7 @@ console.log("[BOOT] renderer startup");
         state.ui.info = true;         // Open panel (infoEnabled already true)
         state.ui.infoCollapsed = false;  // Und aufgeklappt
         console.log("[TAB-DEBUG] NACH: info=true, infoCollapsed=false");
-        setUI("info", true);
+        setUIProtectOverlay("info", true);
         sendBounds();                    // Bounds neu berechnen!
         saveSession();
         console.log("[TAB-DEBUG] Session gespeichert");
@@ -1773,11 +1791,11 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
       controlsEnabled: state.ui.controlsEnabled, controls: state.ui.controls,
       osdEnabled: state.ui.osdEnabled, osd: state.ui.osd
     });
-    setUI("sidebar", state.ui.sidebarEnabled && state.ui.sidebar);
-    setUI("info", state.ui.infoEnabled && state.ui.info);
+    setUIProtectOverlay("sidebar", state.ui.sidebarEnabled && state.ui.sidebar);
+    setUIProtectOverlay("info", state.ui.infoEnabled && state.ui.info);
     console.log("[INIT-UI] After setUI info:", { infoEnabled: state.ui.infoEnabled, info: state.ui.info });
-    setUI("controls", state.ui.controlsEnabled && state.ui.controls);
-    setUI("osd", state.ui.osdEnabled && state.ui.osd);
+    setUIProtectOverlay("controls", state.ui.controlsEnabled && state.ui.controls);
+    setUIProtectOverlay("osd", state.ui.osdEnabled && state.ui.osd);
     
     // KRITISCH: Nach Screen-Wechsel und UI-Layout-Änderungen neue Bounds berechnen
     // Ohne sendBounds() sind _lastMpvBounds veraltet und Overlays falsch positioniert
@@ -2355,9 +2373,9 @@ function renderSettingsMenu() {
             state.ui.osdEnabled = true;
             state.ui.osd = true;
             
-            setUI("info", true);
-            setUI("controls", true);
-            setUI("osd", true);
+            setUIProtectOverlay("info", true);
+            setUIProtectOverlay("controls", true);
+            setUIProtectOverlay("osd", true);
           }
           // Sidebar-Sichtbarkeit ändert sich NICHT durch Checkbox
           // (setUI wird NICHT aufgerufen - Sidebar behält ihren aktuellen Zustand)
@@ -2371,16 +2389,16 @@ function renderSettingsMenu() {
           // WICHTIG: Wenn User schaltet um, Panel sollte aufgeklappt sein (nicht eingeklappt)
           state.ui.infoCollapsed = false;
           console.log(`[SETTINGS-INFO] State updated: infoEnabled=${state.ui.infoEnabled}, info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
-          setUI("info", isNowChecked);
+          setUIProtectOverlay("info", isNowChecked);
           console.log(`[SETTINGS-INFO] setUI called with ${isNowChecked}`);
         } else if (settingItem.stateKey === "controls") {
           state.ui.controlsEnabled = isNowChecked;
           state.ui.controls = isNowChecked;  // Zeige an wenn gehakt, verstecke wenn nicht gehakt
-          setUI("controls", isNowChecked);
+          setUIProtectOverlay("controls", isNowChecked);
         } else if (settingItem.stateKey === "osd") {
           state.ui.osdEnabled = isNowChecked;
           state.ui.osd = isNowChecked;  // Zeige an wenn gehakt, verstecke wenn nicht gehakt
-          setUI("osd", isNowChecked);
+          setUIProtectOverlay("osd", isNowChecked);
         } else if (settingItem.stateKey === "resumeEnabled") {
           state.resumeEnabled = isNowChecked;
         } else if (settingItem.stateKey === "windowDecoration") {
