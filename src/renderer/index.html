@@ -134,7 +134,7 @@
       <button class="ptab" data-panel="stream-info">Stream-Info</button>
       <button class="ptab log-tab" data-panel="renderer-log">Renderer-Log</button>
       <button class="ptab log-tab" data-panel="epg-log">EPG-Log</button>
-      <button class="ptab log-tab" data-panel="epg-extended-log">EPG-Log-erw.</button>
+      <button class="ptab log-tab" data-panel="api-log">API-Log</button>
       <button class="ptab log-tab" data-panel="log">mpv-Log</button>
       <button class="ptab log-tab" data-panel="debug-log">Debug-Log</button>
       <span id="panel-toggle-icon" class="panel-toggle-icon">▲</span>
@@ -175,13 +175,13 @@
       </div>
       <div id="panel-epg-log-content" class="log-content"></div>
     </div>
-    <div class="panel-body hidden log-panel" id="panel-epg-extended-log">
+    <div class="panel-body hidden log-panel" id="panel-api-log">
       <div class="log-toprow">
-        <button type="button" class="log-toggle log-btn" data-panel="epg-extended-log" title="Pause/Weiter">⏸</button>
-        <button type="button" class="log-clear log-btn" data-panel="epg-extended-log" title="Log löschen">🗑</button>
-        <input type="text" id="epg-extended-log-search" class="log-search" data-panel="epg-extended-log" placeholder="Auslesefunktion filtern..." />
+        <button type="button" class="log-toggle log-btn" data-panel="api-log" title="Pause/Weiter">⏸</button>
+        <button type="button" class="log-clear log-btn" data-panel="api-log" title="Log löschen">🗑</button>
+        <input type="text" id="api-log-search" class="log-search" data-panel="api-log" placeholder="API-Log filtern..." />
       </div>
-      <div id="panel-epg-extended-log-content" class="log-content"></div>
+      <div id="panel-api-log-content" class="log-content"></div>
     </div>
     <div class="panel-body hidden log-panel" id="panel-log">
       <div class="log-toprow">

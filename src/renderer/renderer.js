@@ -125,7 +125,7 @@ class XtreamClient {
       url.searchParams.set(k, String(v));
     });
     const safeUrl = url.toString().replace(/([?&]password=)[^&]*/i, '$1*****');
-    console.log("[API] load URL:", safeUrl);
+    epgLog("[API] load URL: " + safeUrl);
     const result = await callApiWorker("apiGet", {
       baseUrl: this.base,
       path,
@@ -407,7 +407,7 @@ if (origPlayerScreen) {
 function queuePlay(url, title) {
   if (!_rendererReady) {
     _pendingPlay = { url, title };
-    console.log("[PLAY] queued until renderer ready:", title);
+    epgLog("[PLAY] queued until renderer ready: " + title);
     return;
   }
   _pendingPlay = null;
@@ -418,7 +418,7 @@ function flushPendingPlay() {
   if (_pendingPlay && _rendererReady) {
     const { url, title } = _pendingPlay;
     _pendingPlay = null;
-    console.log("[PLAY] flushing queued playback:", title);
+    epgLog("[PLAY] flushing queued playback: " + title);
     api.play(url, title).catch(err => console.error("[PLAY ERROR]", err));
   }
 }
@@ -426,12 +426,12 @@ function flushPendingPlay() {
 function maybePlaySelectedItem() {
   if (state.playing || !state.lastPlayInfo || !state.lastPlayInfo.url) return;
   // Skip wenn selectChannel() gerade spielen gestartet hat
-  if (_selectChannelGuard) { console.log("[PLAY] skipped (selectChannel already queued)"); return; }
+  if (_selectChannelGuard) { epgLog("[PLAY] skipped (selectChannel already queued)"); return; }
   const list = $("ch-list");
   if (!list) return;
   const active = list.querySelector(".ch-item.active");
   if (!active) return;
-  console.log("[PLAY] active selection visible, starting playback:", state.lastPlayInfo.title);
+  epgLog("[PLAY] active selection visible, starting playback: " + state.lastPlayInfo.title);
   api.play(state.lastPlayInfo.url, state.lastPlayInfo.title).catch(err => console.error("[PLAY ERROR]", err));
 }
 
@@ -529,6 +529,8 @@ function saveSession() {
     windowBounds: state.windowBounds || null,
     fontScale: state.fontScale || 1.0,
     imageScale: state.imageScale || 1.0,
+    // NEU: Speichere auch das aktiv angesehene Info-Panel für Session-Wiederherstellung
+    activePanel: state.activePanel || "now-next",
   };
   try { localStorage.setItem(key, JSON.stringify(data)); } catch {}
 }
@@ -595,6 +597,8 @@ function loadSession() {
       state.windowBounds = data.windowBounds || null;
       state.fontScale = data.fontScale || 1.0;
       state.imageScale = data.imageScale || 1.0;
+      // NEU: Lade auch das gespeicherte Info-Panel (mit Fallback zu "now-next")
+      state.activePanel = data.activePanel || "now-next";
       // Settings-Tab nicht beim App-Start aktivieren (reset zu "live")
       if (data.mode === "settings") {
         data.mode = "live";
@@ -620,20 +624,20 @@ const _logPausedState = {
   "log": false,
   "renderer-log": false,
   "epg-log": false,
-  "epg-extended-log": false,
+  "api-log": false,
   "debug-log": false
 };
 const _logFilterState = {
   "log": "",
   "renderer-log": "",
   "epg-log": "",
-  "epg-extended-log": "",
+  "api-log": "",
   "debug-log": ""
 };
 const _mpvLogBuffer = [];
 const _rendererLogBuffer = [];
 const _epgLogBuffer = [];
-const _epgExtendedLogBuffer = [];  // Für detaillierte EPG-Auslesefunktion Tracking
+const _apiLogBuffer = [];  // Für API, Profil, Auswahl und Wiedergabe Tracking
 const _debugLogBuffer = [];
 let _lastDebugLogMessage = "";
 
@@ -665,7 +669,7 @@ function switchPanel(panel) {
   document.querySelectorAll(".ptab").forEach(b => {
     b.classList.toggle("active", b.dataset.panel === panel);
   });
-  ["panel-now-next","panel-stream-info","panel-renderer-log","panel-epg-log","panel-epg-extended-log","panel-log","panel-debug-log"].forEach(id =>
+  ["panel-now-next","panel-stream-info","panel-renderer-log","panel-epg-log","panel-api-log","panel-log","panel-debug-log"].forEach(id =>
     $(id).classList.toggle("hidden", id !== "panel-" + panel));
 
   const active = $("panel-" + panel);
@@ -681,8 +685,8 @@ function switchPanel(panel) {
   if (panel === "renderer-log" || panel === "epg-log" || panel === "log" || panel === "debug-log") {
     _refreshCurrentLogPanel();
     active.scrollTop = active.scrollHeight;
-  } else if (panel === "epg-extended-log") {
-    _refreshEpgExtendedLog();
+  } else if (panel === "api-log") {
+    _refreshApiLog();
     active.scrollTop = active.scrollHeight;
   } else if (panel === "stream-info") {
     active.scrollTop = _streamInfoScrollTop;
@@ -743,6 +747,9 @@ function initWindowDrag() {
         width: windowBounds.width,
         height: windowBounds.height,
       };
+      // KRITISCH: Speichere Bounds auch über IPC für window-state.json
+      // Dies ist notwendig für Konsistenz beim nächsten App-Start
+      api.setWindowBounds(state.windowBounds).catch(() => {});
       saveSession();
     }
     dragStart = null;
@@ -760,6 +767,7 @@ function initWindowDrag() {
     const bounds = await api.getWindowBounds();
     if (!bounds) return;
     dragStart = { x: e.screenX, y: e.screenY };
+    // WICHTIG: windowBounds MUSS Größe enthalten für konsistente Speicherung
     windowBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
     osd.style.cursor = "grabbing";
     window.addEventListener("mousemove", onMouseMove);
@@ -772,6 +780,8 @@ function initWindowResize() {
   if (!handles.length) return;
 
   let resizeState = null;
+  let boundsUpdateFrame = null;
+  let lastBoundsUpdate = 0;
 
   const clamp = (value, min) => Math.max(min, value);
 
@@ -798,9 +808,24 @@ function initWindowResize() {
 
     api.setWindowBounds({ x, y, width, height }).catch(() => {});
     state.windowBounds = { x, y, width, height };
+    
+    // Echtzeit-Update der mpv-Bounds mit requestAnimationFrame (40ms Throttle wie UI-Panels)
+    const now = performance.now();
+    if (now - lastBoundsUpdate >= 40) {
+      lastBoundsUpdate = now;
+      if (boundsUpdateFrame) cancelAnimationFrame(boundsUpdateFrame);
+      boundsUpdateFrame = requestAnimationFrame(sendBounds);
+    }
   };
 
   const onMouseUp = () => {
+    // Final update nach Fenster-Resize beendet (wie UI-Panels)
+    if (boundsUpdateFrame) {
+      cancelAnimationFrame(boundsUpdateFrame);
+      boundsUpdateFrame = null;
+    }
+    sendBounds();
+    
     if (resizeState && state.windowBounds) debouncedSaveSession();
     resizeState = null;
     window.removeEventListener("mousemove", onMouseMove);
@@ -831,7 +856,8 @@ function initInfoPanelResize() {
   if (!handle || !panel) return;
 
   let resizeState = null;
-  let boundsUpdateTimer = null;
+  let boundsUpdateFrame = null;
+  let lastBoundsUpdate = 0;
 
   const onMouseMove = (e) => {
     if (!resizeState) return;
@@ -842,10 +868,23 @@ function initInfoPanelResize() {
     const rootStyle = document.documentElement.style;
     rootStyle.setProperty("--info-h", newHeight + "px");
     localStorage.setItem("xs_info_panel_height", String(newHeight));
+    
+    // Echtzeit-Update: sendBounds mit requestAnimationFrame (max ~16ms bei 60fps)
+    // WICHTIG: Nicht jeden Frame aufrufen, um IPC-Overhead zu minimieren
+    const now = performance.now();
+    if (now - lastBoundsUpdate >= 40) {  // Nur alle 40ms max
+      lastBoundsUpdate = now;
+      if (boundsUpdateFrame) cancelAnimationFrame(boundsUpdateFrame);
+      boundsUpdateFrame = requestAnimationFrame(sendBounds);
+    }
   };
 
   const onMouseUp = () => {
-    // Bounds-Update ERST nach Input-Binding (mouseup) triggern
+    // Final update nach Resize beendet
+    if (boundsUpdateFrame) {
+      cancelAnimationFrame(boundsUpdateFrame);
+      boundsUpdateFrame = null;
+    }
     sendBounds();
     resizeState = null;
     window.removeEventListener("mousemove", onMouseMove);
@@ -873,6 +912,8 @@ function initSidebarResize() {
   if (!handle || !sidebar) return;
 
   let resizeState = null;
+  let boundsUpdateFrame = null;
+  let lastBoundsUpdate = 0;
 
   const onMouseMove = (e) => {
     if (!resizeState) return;
@@ -883,10 +924,23 @@ function initSidebarResize() {
     const rootStyle = document.documentElement.style;
     rootStyle.setProperty("--sidebar-w", newWidth + "px");
     localStorage.setItem("xs_sidebar_width", String(newWidth));
+    
+    // Echtzeit-Update: sendBounds mit requestAnimationFrame (max ~16ms bei 60fps)
+    // WICHTIG: Nicht jeden Frame aufrufen, um IPC-Overhead zu minimieren
+    const now = performance.now();
+    if (now - lastBoundsUpdate >= 40) {  // Nur alle 40ms max
+      lastBoundsUpdate = now;
+      if (boundsUpdateFrame) cancelAnimationFrame(boundsUpdateFrame);
+      boundsUpdateFrame = requestAnimationFrame(sendBounds);
+    }
   };
 
   const onMouseUp = () => {
-    // Bounds-Update ERST nach Input-Binding (mouseup) triggern
+    // Final update nach Resize beendet
+    if (boundsUpdateFrame) {
+      cancelAnimationFrame(boundsUpdateFrame);
+      boundsUpdateFrame = null;
+    }
     sendBounds();
     resizeState = null;
     window.removeEventListener("mousemove", onMouseMove);
@@ -915,6 +969,8 @@ function initCatScrollResize() {
   if (!handle || !catScroll || !streamsContent) return;
 
   let resizeState = null;
+  let boundsUpdateFrame = null;
+  let lastBoundsUpdate = 0;
 
   const onMouseMove = (e) => {
     if (!resizeState) return;
@@ -931,10 +987,23 @@ function initCatScrollResize() {
     const percentage = (newHeight / containerHeight) * 100;
     const constrainedPct = Math.max(25, Math.min(75, percentage));
     localStorage.setItem("xs_cat_scroll_height_pct", String(constrainedPct));
+    
+    // Echtzeit-Update: sendBounds mit requestAnimationFrame (max ~16ms bei 60fps)
+    // WICHTIG: Nicht jeden Frame aufrufen, um IPC-Overhead zu minimieren
+    const now = performance.now();
+    if (now - lastBoundsUpdate >= 40) {  // Nur alle 40ms max
+      lastBoundsUpdate = now;
+      if (boundsUpdateFrame) cancelAnimationFrame(boundsUpdateFrame);
+      boundsUpdateFrame = requestAnimationFrame(sendBounds);
+    }
   };
 
   const onMouseUp = () => {
-    // Bounds-Update ERST nach Input-Binding (mouseup) triggern
+    // Final update nach Resize beendet
+    if (boundsUpdateFrame) {
+      cancelAnimationFrame(boundsUpdateFrame);
+      boundsUpdateFrame = null;
+    }
     sendBounds();
     resizeState = null;
     window.removeEventListener("mousemove", onMouseMove);
@@ -1219,6 +1288,8 @@ if (mpvClickCatcher) {
     if (state.ui.osdEnabled) {
       const osdNextVisible = !state.ui.osd;
       setUIProtectOverlay("osd", osdNextVisible);
+      // WICHTIG: saveSession NACH setUI, damit Status gespeichert wird
+      saveSession();
     }
   });
   mpvClickCatcher.addEventListener("contextmenu", e => {
@@ -1328,6 +1399,13 @@ document.addEventListener("keydown", (e) => {
 // ── Bounds Sender ─────────────────────────────────────────────────────────────
 
 function sendBounds() {
+  // Stelle sicher dass player-screen sichtbar ist vor Bounds-Berechnung
+  const playerScreen = $("player-screen");
+  if (!playerScreen || !playerScreen.classList.contains("active")) {
+    console.warn("[sendBounds] player-screen is not active, skipping bounds update");
+    return;
+  }
+  
   // Lese tatsächliche Sidebar-Breite aus CSS-Variable
   let sidebarW = 0;
   if (state.ui.sidebar) {
@@ -1362,9 +1440,6 @@ function sendBounds() {
   const w = Math.max(window.innerWidth - x, 10);
   const h = Math.max(window.innerHeight - y - bottomH, 10);
   
-  // Debug: Verifiziere mpv-Bounds
-  console.log(`[sendBounds] viewport: ${window.innerWidth}x${window.innerHeight} | sidebar=${sidebarW}, osd=${osdH}, info=${infoH}, ctrl=${ctrlH}, tab=${tabH} | mpv-area: x=${x}, y=${y}, w=${w}, h=${h}`);
-  
   // Speichere aktuelles Bounds für showRenderOverlay() Positionierung
   _lastMpvBounds = { x, y, width: w, height: h };
   
@@ -1383,19 +1458,14 @@ function updateOverlayPosition(x = null, y = null, width = null, height = null) 
   overlay.style.position = "fixed";
   overlay.style.inset = "auto";  // Überschreibe inset: 0, damit left/top wirken
   
-
- // Wenn keine Bounds übergeben: zentriere auf Viewport (Fallback)
   if (x === null || y === null || width === null || height === null) {
     overlay.style.left = "50%";
     overlay.style.top = "50%";
     overlay.style.transform = "translate(-50%, -50%)";
-    console.log(`[updateOverlayPosition] Fallback: centered on viewport (50%, 50%)`);
   } else {
-    // Zentriere im mpv-Bereich
     overlay.style.left = (x + width / 2) + "px";
     overlay.style.top = (y + height / 2) + "px";
-    overlay.style.transform = "translate(-50%, -50%)";  
-    console.log(`[updateOverlayPosition] mpv-bounds: x=${x}, y=${y}, w=${width}, h=${height} | overlay-center: left=${x + width / 2}, top=${y + height / 2}`);
+    overlay.style.transform = "translate(-50%, -50%)";
   }
 }
 
@@ -1406,51 +1476,46 @@ function updateRenderOverlayPosition(x = null, y = null, width = null, height = 
   overlay.style.position = "fixed";
   overlay.style.inset = "auto";
   
-  // Wenn keine Bounds übergeben: zentriere auf Viewport (Fallback)
   if (x === null || y === null || width === null || height === null) {
     overlay.style.left = "50%";
     overlay.style.top = "50%";
     overlay.style.transform = "translate(-50%, -50%)";
-    console.log(`[updateRenderOverlayPosition] Fallback: centered on viewport (50%, 50%)`);
   } else {
-    // Zentriere im mpv-Bereich
     overlay.style.left = (x + width / 2) + "px";
     overlay.style.top = (y + height / 2) + "px";
     overlay.style.transform = "translate(-50%, -50%)";
-    console.log(`[updateRenderOverlayPosition] mpv-bounds: x=${x}, y=${y}, w=${width}, h=${height} | overlay-center: left=${x + width / 2}, top=${y + height / 2}`);
   }
 }
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
-console.log("[BOOT] renderer startup");
+debugLog("[BOOT] renderer startup");
 
 (async () => {
-  console.log("[BOOT] before mpv path check");
+  debugLog("[BOOT] before mpv path check");
   try {
     const mpvPath = await api.getMpvPath();
-    console.log("[MPV] Path:", mpvPath);
+    debugLog("[MPV] Path: " + mpvPath);
   } catch (err) {
-    console.warn("[MPV] getMpvPath failed", err);
+    debugLog("[MPV] getMpvPath failed: " + (err?.message || err));
   }
 
   let installed = false;
   try {
     installed = await api.isInstalled();
   } catch (err) {
-    console.warn("[MPV] isInstalled failed", err);
+    debugLog("[MPV] isInstalled failed: " + (err?.message || err));
   }
 
-  console.log("[MPV] isInstalled:", installed);
+  debugLog("[MPV] isInstalled: " + installed);
   if (!installed) {
     $("mpv-warning").classList.remove("hidden");
     $("mpv-link").addEventListener("click", () => api.openExternal("https://mpv.io/installation/"));
   }
 
-  // Initiale Bounds forcieren damit Click-Catcher korrekt positioniert ist
-  // sendBounds();
-  // Nochmal nach kurzem Delay (Electron Fenster hat sich ggf. noch nicht stabilisiert)
-  setTimeout(sendBounds, 100);
+  // Initiale Bounds NICHT hier aufrufen - wird nach Login mit korrektem Layout gemacht
+  // Die sendBounds() wird nach Login-Screen mit korrektem Layout aufgerufen
+  // Zu diesem Zeitpunkt ist player-screen noch nicht sichtbar (display: none)
 
   api.onResize(() => sendBounds());
   window.addEventListener("resize", sendBounds);
@@ -1576,65 +1641,81 @@ console.log("[BOOT] renderer startup");
     await loadProfilesFromDisk();
     updateLogTabVisibility();
     const session = loadSession();
-    console.log(`[BOOT] loadSession returned: windowDecoration=${session?.windowDecoration || 'N/A'}`);
+    debugLog(`[BOOT] loadSession returned: windowDecoration=${session?.windowDecoration || 'N/A'}`);
     
     // KRITISCH: Lese aktuellen windowDecoration Status vom Main-Process
     // Dies ist die "Source of Truth" - sollte mit window-state.json synchron sein
     try {
       const decorationStateFromMain = await api.getWindowDecorationState();
-      console.log(`[BOOT] getWindowDecorationState returned: ${decorationStateFromMain}`);
+      debugLog(`[BOOT] getWindowDecorationState returned: ${decorationStateFromMain}`);
       state.windowDecoration = decorationStateFromMain;
-      console.log(`[BOOT] state.windowDecoration set to: ${state.windowDecoration}`);
+      debugLog(`[BOOT] state.windowDecoration set to: ${state.windowDecoration}`);
     } catch (err) {
-      console.warn(`[BOOT] Failed to get windowDecoration from Main-Process, using localStorage:`, err);
+      debugLog(`[BOOT] Failed to get windowDecoration from Main-Process, using localStorage: ${err?.message || err}`);
       // Fallback zu localStorage wenn IPC fehlschlägt
       if (session) {
         state.windowDecoration = session.windowDecoration !== false;
-        console.log(`[BOOT] Fallback: state.windowDecoration set to: ${state.windowDecoration}`);
+        debugLog(`[BOOT] Fallback: state.windowDecoration set to: ${state.windowDecoration}`);
       }
     }
     
-    console.log(`[BOOT] Before updateWindowDecorationDragState: state.windowDecoration=${state.windowDecoration}`);
+    debugLog(`[BOOT] Before updateWindowDecorationDragState: state.windowDecoration=${state.windowDecoration}`);
     updateWindowDecorationDragState();
     if (session) {
       api.setWindowDecoration(state.windowDecoration).catch(() => {});
+      // WICHTIG: Nach Dekoration-Wechsel Bounds neu berechnen
+      // Die Titelleistenhöhe hat sich möglicherweise geändert
+      setTimeout(() => sendBounds(), 50);
     }
     if (session && state.windowBounds) {
-      api.setWindowBounds(state.windowBounds).catch(() => {});
+      // WICHTIG: Synchronisiere localStorage mit aktuellen Fenster-Bounds
+      // Main.ts hat die Bounds bereits gesetzt → aktualisiere localStorage um konsistent zu sein
+      api.getWindowBounds().then(bounds => {
+        if (bounds && (bounds.x !== state.windowBounds.x || bounds.y !== state.windowBounds.y || 
+                       bounds.width !== state.windowBounds.width || bounds.height !== state.windowBounds.height)) {
+          // Fenster hat andere Bounds als localStorage → synchronisiere localStorage
+          debugLog(`[BOOT] Syncing windowBounds: stored=(${state.windowBounds.x},${state.windowBounds.y},${state.windowBounds.width}x${state.windowBounds.height}) actual=(${bounds.x},${bounds.y},${bounds.width}x${bounds.height})`);
+          state.windowBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+          saveSession();
+        }
+      }).catch(() => {});
     }
     
     // Auto-Login wenn Standard-Profil vorhanden - Login-Screen wird übersprungen
     if (state.activeProfile) {
-      console.log("[BOOT] Auto-login mit Standard-Profil:", state.activeProfile.id, "Name:", state.activeProfile.name);
+      debugLog("[BOOT] Auto-login mit Standard-Profil: " + state.activeProfile.id + " Name: " + state.activeProfile.name);
       const success = await connectWithProfile(state.activeProfile, 15000, true);
-      console.log("[BOOT] connectWithProfile returned:", success);
-      console.log("[BOOT] login-screen.inactive:", !$("login-screen").classList.contains("active"));
-      console.log("[BOOT] player-screen.active:", $("player-screen").classList.contains("active"));
+      debugLog("[BOOT] connectWithProfile returned: " + success);
+      debugLog("[BOOT] login-screen.inactive: " + !$("login-screen").classList.contains("active"));
+      debugLog("[BOOT] player-screen.active: " + $("player-screen").classList.contains("active"));
       if (success) {
-        console.log("[BOOT] ✓ Auto-login erfolgreich - Player-Screen aktiv");
+        debugLog("[BOOT] ✓ Auto-login erfolgreich - Player-Screen aktiv");
       } else {
-        console.warn("[BOOT] ✗ Auto-login fehlgeschlagen - zeige Login-Screen");
+        debugLog("[BOOT] ✗ Auto-login fehlgeschlagen - zeige Login-Screen");
         // Falls Auto-Login fehlschlägt: Login-Screen anzeigen
         $("login-screen").classList.add("active");
         $("player-screen").classList.remove("active");
+        updateWindowDecorationDragState();
         // Bounds aktualisieren für korrekte Layout-Berechnung
         setTimeout(sendBounds, 50);
-        console.log("[BOOT] Nach Fehler - login-screen.active:", $("login-screen").classList.contains("active"));
+        debugLog("[BOOT] Nach Fehler - login-screen.active: " + $("login-screen").classList.contains("active"));
       }
     } else {
-      console.log("[BOOT] Kein Standard-Profil vorhanden, zeige Login-Screen");
+      debugLog("[BOOT] Kein Standard-Profil vorhanden, zeige Login-Screen");
       // Keine activeProfile: Login-Screen anzeigen (bereits .active von HTML)
       $("login-screen").classList.add("active");
       $("player-screen").classList.remove("active");
+      updateWindowDecorationDragState();
       // Bounds aktualisieren für korrekte Layout-Berechnung
       setTimeout(sendBounds, 50);
-      console.log("[BOOT] login-screen.active:", $("login-screen").classList.contains("active"));
+      debugLog("[BOOT] login-screen.active: " + $("login-screen").classList.contains("active"));
     }
   } catch (err) {
-    console.error("[PROFILE] loadProfilesFromDisk failed", err);
+    debugLog("[PROFILE] loadProfilesFromDisk failed: " + (err?.message || err));
     $("profile-list").innerHTML = '<div style="font-size:12px;color:var(--text2);font-family:var(--mono);padding:4px 0">Profile konnten nicht geladen werden</div>';
     $("login-screen").classList.add("active");
     $("player-screen").classList.remove("active");
+    updateWindowDecorationDragState();
     // Bounds aktualisieren für korrekte Layout-Berechnung
     setTimeout(sendBounds, 50);
   }
@@ -1710,10 +1791,27 @@ console.log("[BOOT] renderer startup");
         console.log("[TAB-DEBUG] Szenario 4: Panel geschlossen und infoEnabled=false (Strict Mode - panel disabled)");
         return;
       }
+      
+      // KRITISCH: Wenn Panel eingeklappt ist und auf einen ANDEREN Tab geklickt wird → aufklappen!
+      // Dies ermöglicht einfaches Tab-Wechseln mit automatischem Aufklappen
+      if (panel !== state.activePanel && state.ui.info && state.ui.infoCollapsed) {
+        console.log("[TAB-DEBUG] Szenario 5: NEUER Tab geklickt + info=true + infoCollapsed=true → aufklappen + wechseln");
+        state.ui.infoCollapsed = false;  // Aufklappen beim Tab-Wechsel
+        console.log("[TAB-DEBUG] infoCollapsed = false (auto-expand bei Tab-Wechsel)");
+      }
+      
       // Tab wechseln + merken
       console.log("[PANEL-TAB-BAR] Switch panel to:", panel);
       state.activePanel = panel;
       switchPanel(panel);
+      
+      // Sync DOM und Bounds nur wenn noch nicht geschehen (wenn wir hier sind)
+      if (state.ui.info && !state.ui.infoCollapsed) {
+        _syncInfoPanelVisibility();
+        sendBounds();
+      }
+      
+      saveSession();
       renderSettingsMenu();  // Konsistenz: Menü aktualisieren
       return;
     }
@@ -1763,6 +1861,10 @@ async function switchToLogin() {
   $("login-screen").classList.add("active");
   state.client = null;
   
+  // WICHTIG: Fensterdekorationen-Logik auch nach Screen-Wechsel aktualisieren
+  // Dies synchronisiert die CSS-Klassen für das neue Layout
+  updateWindowDecorationDragState();
+  
   // KRITISCH: Nach Screen-Wechsel neue Bounds berechnen
   // Layout hat sich drastisch geändert (player-screen hidden, login-screen visible)
   // _lastMpvBounds muss aktualisiert werden
@@ -1798,7 +1900,7 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
   }
 
   try {
-    console.log("[PROFILE] connectWithProfile", { profileId: profile.id, auto });
+    debugLog("[PROFILE] connectWithProfile profileId=" + profile.id + " auto=" + auto);
     const normalizedUrl = normalizeUrl(profile.url);
     const client = new XtreamClient({ baseUrl: normalizedUrl, username: profile.username, password: profile.password, timeout: 15000 });
     const auth = await withTimeout(client.authenticate(), timeoutMs, "Verbindungstimeout");
@@ -1820,6 +1922,10 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     $("login-screen").classList.remove("active");
     $("player-screen").classList.add("active");
 
+    // WICHTIG: Fensterdekorationen-Logik auch nach Screen-Wechsel aktualisieren
+    // Dies synchronisiert die CSS-Klassen für das neue Layout
+    updateWindowDecorationDragState();
+
     // ZUERST Session laden um state.ui korrekt zu füllen
     const session = loadSession();
     
@@ -1838,12 +1944,17 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     setUIProtectOverlay("controls", state.ui.controlsEnabled && state.ui.controls);
     setUIProtectOverlay("osd", state.ui.osdEnabled && state.ui.osd);
     
-    // KRITISCH: Nach Screen-Wechsel und UI-Layout-Änderungen neue Bounds berechnen
-    // Ohne sendBounds() sind _lastMpvBounds veraltet und Overlays falsch positioniert
-    setTimeout(sendBounds, 50);
-    
-    // Passe Sidebar-Breite an wenn Tabs nicht passen
-    setTimeout(adjustSidebarForTabs, 100);
+    // KRITISCH: Nach Screen-Wechsel neue Bounds berechnen mit korrektem Timing
+    // Verwende requestAnimationFrame x2 um sicherzustellen dass DOM vollständig reflow ist:
+    // - Erste RAF: wartet auf nächsten Browser-Paint
+    // - Zweite RAF: wartet auf Paint NACH dem Reflow
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        sendBounds();
+        // Passe Sidebar-Breite an wenn Tabs nicht passen (mit Delay für DOM-Stabilität)
+        setTimeout(adjustSidebarForTabs, 50);
+      });
+    });
 
     initEPGStore().catch(err => console.warn("[EPG-STORE] init failed", err));
 
@@ -1872,6 +1983,9 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     
     // Window decoration from session
     api.setWindowDecoration(state.windowDecoration).catch(() => {});
+    // WICHTIG: Nach Dekoration-Wechsel Bounds neu berechnen
+    // Die Titelleistenhöhe hat sich möglicherweise geändert
+    setTimeout(() => sendBounds(), 50);
     
     // ─────────────────────────────────────────────────────────
     // IMMER die Kanäle für den aktuellen Mode laden (unabhängig von resumeEnabled)
@@ -1879,6 +1993,11 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     // ─────────────────────────────────────────────────────────
     const mode = (session && state.resumeEnabled) ? (session.mode || "live") : "live";
     state.mode = mode;
+    // WICHTIG: Wenn resumeEnabled=false, setze activePanel zurück auf Standard
+    // Dies stellt sicher, dass keine veralteten Panel-States aus vorherigen Sessions angezeigt werden
+    if (!state.resumeEnabled) {
+      state.activePanel = "now-next";
+    }
     document.querySelectorAll(".nav-pill").forEach(b => b.classList.toggle("active", b.dataset.view === mode));
     
     setTimeout(async () => {
@@ -1953,10 +2072,14 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
 
           if (resumed) {
             console.log("[ASYNC-INIT] After resume - NO setUI call (already done at start)");
-            if (state.activePanel) switchPanel(state.activePanel);
+            if (state.activePanel && state.resumeEnabled) switchPanel(state.activePanel);
           } else {
             // Wenn nicht resumed, UI-State wurde bereits beim Connect gesetzt - nicht nochmal ändern
             console.log("[ASYNC-INIT] No resume - UI state already initialized");
+            // ABER: Wenn resumeEnabled=true, kann man trotzdem zum alten Info-Panel zurückspringen
+            if (state.activePanel && state.resumeEnabled) {
+              switchPanel(state.activePanel);
+            }
           }
         } else {
           // resumeEnabled=false: Keine Kategorieauswahl, nur Kanalliste anzeigen
@@ -1991,7 +2114,7 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
 // ── Profile ───────────────────────────────────────────────────────────────────
 
 async function loadProfilesFromDisk() {
-  console.log("[PROFILE] loadProfilesFromDisk");
+  debugLog("[PROFILE] loadProfilesFromDisk");
   let store = { profiles: [], activeProfileId: null };
   try {
     const result = await api.profilesLoad();
@@ -2001,17 +2124,17 @@ async function loadProfilesFromDisk() {
         activeProfileId: result.activeProfileId || null,
       };
     } else {
-      console.warn("[PROFILE] profilesLoad returned invalid data", result);
+      debugLog("[PROFILE] profilesLoad returned invalid data");
     }
   } catch (err) {
-    console.error("[PROFILE] profilesLoad failed", err);
+    debugLog("[PROFILE] profilesLoad failed: " + (err?.message || err));
     // Legacy fallback: localStorage-based profiles (vorherige Version)
     try {
       const saved = localStorage.getItem("xtream-profiles");
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && Array.isArray(parsed.profiles)) {
-          console.log("[PROFILE] localStorage fallback profiles loaded", parsed.profiles.length);
+          debugLog("[PROFILE] localStorage fallback profiles loaded " + parsed.profiles.length);
           store = {
             profiles: parsed.profiles,
             activeProfileId: parsed.activeProfileId || null,
@@ -2019,7 +2142,7 @@ async function loadProfilesFromDisk() {
         }
       }
     } catch (err2) {
-      console.error("[PROFILE] localStorage fallback failed", err2);
+      debugLog("[PROFILE] localStorage fallback failed: " + (err2?.message || err2));
     }
   }
 
@@ -2031,8 +2154,8 @@ async function loadProfilesFromDisk() {
     await api.profilesSetActive(state.activeProfile.id);
   }
 
-  console.log("[PROFILE] loaded", state.profiles.length, "profiles");
-  console.log("[PROFILE] activeProfile:", state.activeProfile ? `${state.activeProfile.id} (${state.activeProfile.name})` : "NONE");
+  debugLog("[PROFILE] loaded " + state.profiles.length + " profiles");
+  debugLog("[PROFILE] activeProfile: " + (state.activeProfile ? state.activeProfile.id + " (" + state.activeProfile.name + ")" : "NONE"));
   renderProfiles();
 
   if (state.activeProfile) {
@@ -2127,17 +2250,17 @@ function setFormMode(mode) {
 }
 
 $("btn-new-profile").addEventListener("click", () => {
-  console.log("[PROFILE] btn-new-profile clicked", { profiles: state.profiles.length, active: state.activeProfile?.id });
+  debugLog("[PROFILE] btn-new-profile clicked profiles=" + state.profiles.length + " active=" + (state.activeProfile?.id || "N/A"));
   clearForm(); state.editingProfileId = null; setFormMode("new");
 });
 $("btn-cancel-form").addEventListener("click", () => {
-  console.log("[PROFILE] btn-cancel-form clicked", { active: state.activeProfile?.id, formMode: state.formMode });
+  debugLog("[PROFILE] btn-cancel-form clicked active=" + (state.activeProfile?.id || "N/A") + " formMode=" + state.formMode);
   if (state.activeProfile) { fillForm(state.activeProfile); setFormMode("connect"); } else setFormMode("new");
 });
 $("btn-save-profile").addEventListener("click", async () => {
   const name=$("l-name").value.trim(), url=$("l-url").value.trim(),
         user=$("l-user").value.trim(), pass=$("l-pass").value.trim();
-  console.log("[PROFILE] btn-save-profile clicked", { name, url, user, formMode: state.formMode });
+  debugLog("[PROFILE] btn-save-profile clicked formMode=" + state.formMode);
   if (!url||!user||!pass) { $("login-error").textContent="URL, Benutzername und Passwort ausfüllen."; return; }
   if (state.formMode==="edit"&&state.editingProfileId)
     await api.profilesUpdate(state.editingProfileId, { name:name||user, url, username:user, password:pass });
@@ -2152,7 +2275,7 @@ $("btn-connect").addEventListener("click", async () => {
   const url = $("l-url").value.trim();
   const user = $("l-user").value.trim();
   const pass = $("l-pass").value.trim();
-  console.log("[PROFILE] btn-connect clicked", { url, user });
+  debugLog("[PROFILE] btn-connect clicked");
 
   if (!url || !user || !pass) {
     $("login-error").textContent = "Alle Felder ausfüllen.";
@@ -2450,6 +2573,9 @@ function renderSettingsMenu() {
             console.warn(`[SETTINGS-WINDOW-DEC] IPC error:`, err);
           });
           updateWindowDecorationDragState();
+          // WICHTIG: Nach Dekoration-Wechsel Bounds neu berechnen
+          // Die Titelleistenhöhe hat sich geändert → Viewport muss angepasst werden
+          setTimeout(() => sendBounds(), 50);
         } else if (settingItem.stateKey === "showLogTabs") {
           state.showLogTabs = isNowChecked;
           updateLogTabsVisibility();
@@ -2532,22 +2658,47 @@ async function restoreCategoryAndScroll() {
   scrollToActiveChannel();
 }
 
+// ── Tab-Verwaltung: Automatische Tab-Umschaltung basierend auf Kategorie ───
+
+function setActiveTabForMode(mode) {
+  // Bestimme den Tab basierend auf der Kategorie
+  let targetPanel;
+  if (mode === "live" || mode === "radio") {
+    targetPanel = "now-next";  // EPG-Tab
+  } else if (mode === "vod" || mode === "series") {
+    targetPanel = "stream-info";  // Stream-Info-Tab
+  } else {
+    return;  // Unbekannte Kategorie
+  }
+  
+  // Wechsle den aktiven Tab (wenn noch nicht aktiv)
+  // switchPanel() handhabt alle UI-Updates und setzt state.activePanel
+  if (state.activePanel !== targetPanel) {
+    switchPanel(targetPanel);
+    // Wenn Panel aufgeklappt: Bounds neu berechnen (Panel-Inhalt könnte unterschiedliche Höhe haben)
+    if (state.ui.info && !state.ui.infoCollapsed) {
+      sendBounds();
+    }
+  }
+}
+
 // ── Live TV ───────────────────────────────────────────────────────────────────
 
 async function loadLiveChannels() {
-  console.log("[LOAD] loadLiveChannels");
+  epgLog("[LOAD] loadLiveChannels");
   if (state._apiCache.live) {
-    console.log("[LOAD] live: aus Cache");
+    epgLog("[LOAD] live: aus Cache");
     const c = state._apiCache.live;
     state.categories = c.cats; state.channels = c.streams;
     state.filtered = state.selCat ? c.streams.filter(ch => ch.category_id === state.selCat) : c.streams;
     renderCats(c.cats); renderChannels(state.filtered, true).catch(err => console.error("[renderChannels]", err));
+    setActiveTabForMode("live");
     return;
   }
   showRenderOverlay("Lade Live-Kanäle…");
   try {
     const [cats,streams] = await Promise.all([state.client.getLiveCategories(), state.client.getLiveStreams()]);
-    console.log("[LOAD] live: " + streams.length + " Kanäle geladen");
+    epgLog("[LOAD] live: " + streams.length + " Kanäle geladen");
     state._apiCache.live = { cats, streams };
     state.categories=cats; state.channels=streams; state.filtered=streams;
     renderCats(cats); renderChannels(streams).catch(err => console.error("[renderChannels]", err));
@@ -2556,6 +2707,7 @@ async function loadLiveChannels() {
     console.error(err);
   } finally {
     hideRenderOverlay();
+    setActiveTabForMode("live");
   }
 }
 
@@ -2740,6 +2892,7 @@ function getCurrentEPGTitleFromStore(ch) {
 
 async function getChannelSubtitle(ch) {
   // Prioritäts-Kaskade mit Debug-Logging
+  // Hinweis: textContent rendert sicher ohne HTML-Escaping nötig
   const chName = ch.name || ch.epg_channel_id || "?";
   epgLog(`[LOAD-START] Versuche Titel für [${chName}]`);
   
@@ -2754,6 +2907,7 @@ async function getChannelSubtitle(ch) {
         decoded = XtreamClient.decodeEPG(storeTitle);
       }
       if (decoded && decoded.trim()) {
+        decoded = _decodeHtmlEntities(decoded);
         epgLog(`[LOAD-Store] "${storeTitle}"${wasBase64 ? ' (B64)' : ''} → "${decoded}" [${chName}]`);
         return decoded;
       }
@@ -2771,6 +2925,7 @@ async function getChannelSubtitle(ch) {
       decoded = XtreamClient.decodeEPG(ch.now_playing_title);
     }
     if (decoded && decoded.trim()) {
+      decoded = _decodeHtmlEntities(decoded);
       epgLog(`[LOAD-API] "${ch.now_playing_title}"${wasBase64 ? ' (B64)' : ''} → "${decoded}" [${chName}]`);
       return decoded;
     }
@@ -2781,13 +2936,14 @@ async function getChannelSubtitle(ch) {
 
   // Priorität 3: Channel-Flag (ch.now_playing === 1) → verwende Channel-Titel
   if (ch.now_playing === 1 && ch.name) {
-    epgLog(`[LOAD-Flag] now_playing=1 → "${ch.name}" [${chName}]`);
-    return ch.name;
+    const decodedName = _decodeHtmlEntities(ch.name);
+    epgLog(`[LOAD-Flag] now_playing=1 → "${decodedName}" [${chName}]`);
+    return decodedName;
   }
   epgLog(`[LOAD-Flag] now_playing !== 1 oder kein ch.name [${chName}]`);
 
   // Priorität 4: Channel-ID oder "Live"
-  const fallback = ch.epg_channel_id || "Live";
+  const fallback = ch.epg_channel_id ? _decodeHtmlEntities(ch.epg_channel_id) : "Live";
   epgLog(`[LOAD-Fallback] → "${fallback}" [${chName}]`);
   return fallback;
 }
@@ -2911,7 +3067,7 @@ async function selectChannel(ch) {
         const label = activeEl.querySelector(".ch-now");
         if (label) label.textContent = subtitle;
       } catch (err) {
-        console.warn("[SELECT] getChannelSubtitle failed:", err);
+        epgLog("[SELECT] getChannelSubtitle failed: " + (err?.message || err));
       }
     }
   }
@@ -2923,7 +3079,7 @@ async function selectChannel(ch) {
   loadEPG(ch.stream_id);
   const url=state.client.liveUrl(ch.stream_id);
   state.lastPlayInfo = { url, title: ch.name };
-  console.log("[SELECT] channel:", ch.name);
+  epgLog("[SELECT] channel: " + ch.name);
   // Flag verhindert maybePlaySelectedItem() Doppel-play() OHNE Race-Condition
   _selectChannelGuard = true;
   queuePlay(url, ch.name);
@@ -3041,7 +3197,7 @@ function parseAPIEpg(listings) {
     const stop_timestamp = +(e.stop_timestamp || e.stop || 0);
     
     // Dekodiere nur wenn Base64-ähnlich (strikte Prüfung)
-    let title = e.title || "";
+    let title = e.title || ""; 
     if (title && isBase64String(title)) {
       title = XtreamClient.decodeEPG(title);
     }
@@ -3090,7 +3246,7 @@ function parseAPIEpg(listings) {
 function renderEpgImdbMeta(entry) {
   const parts = [];
   const imdbRating = entry.imdb_rating || entry.rating || "";
-  const imdbId = entry.imdb_id || entry.imdb || "";
+  const imdbId = _decodeHtmlEntities(String(entry.imdb_id || entry.imdb || ""));
   const year = entry.year || entry.releasedate || "";
   if (imdbRating && !isNaN(Number(imdbRating))) {
     parts.push(`IMDb ${Number(imdbRating).toFixed(1)}`);
@@ -3100,8 +3256,8 @@ function renderEpgImdbMeta(entry) {
     if (y) parts.push(y[0]);
   }
   if (imdbId) {
-    const id = String(imdbId).trim();
-    if (id) parts.push(`<a href="https://www.imdb.com/title/${encodeURIComponent(id)}" target="_blank" rel="noreferrer">${id}</a>`);
+    const id = imdbId.trim();
+    if (id) parts.push(`<a href="https://www.imdb.com/title/${encodeURIComponent(id)}" target="_blank" rel="noreferrer">${_escapeHtml(id)}</a>`);
   }
   if (!parts.length) return "";
   return `<div class="epg-meta">${parts.join(" · ")}</div>`;
@@ -3290,6 +3446,7 @@ function refreshAllChannelSubtitlesChunked(channels = null) {
 
   // Liste der zu verarbeitenden Channels bestimmen
   let toProcess = [];
+  epgLog("[EPG-REFRESH] Start");
   if (Array.isArray(channels) && channels.length) {
     // Nur die übergebenen Channels verarbeiten (schnell!)
     toProcess = channels;
@@ -3362,7 +3519,7 @@ function refreshAllChannelSubtitlesChunked(channels = null) {
       }
     } else {
       // Alle fertig
-      console.log(`[EPG-REFRESH] Alle ${toProcess.length} Labels in ${chunkCount} Chunks aktualisiert`);
+      epgLog(`[EPG-REFRESH] Alle ${toProcess.length} Labels in ${chunkCount} Chunks aktualisiert`);
     }
   }
 
@@ -3574,11 +3731,13 @@ function renderEPGEntries(container) {
     if (title && isBase64String(title)) {
       title = XtreamClient.decodeEPG(title);
     }
+    title = _decodeHtmlEntities(title);
 
     let desc = e.description || "";
     if (desc && isBase64String(desc)) {
       desc = XtreamClient.decodeEPG(desc);
     }
+    desc = _decodeHtmlEntities(desc);
     const startTs = +e.start_timestamp;
     const endTs = +e.stop_timestamp || (startTs + 3600);
     const time = new Date(startTs * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
@@ -3677,19 +3836,20 @@ $("btn-epg-refresh").addEventListener("click", () => {
 // ── VOD ───────────────────────────────────────────────────────────────────────
 
 async function loadVOD() {
-  console.log("[LOAD] loadVOD");
+  epgLog("[LOAD] loadVOD");
   if (state._apiCache.vod) {
-    console.log("[LOAD] vod: aus Cache");
+    epgLog("[LOAD] vod: aus Cache");
     const c = state._apiCache.vod;
     state.categories = c.cats; state.channels = c.streams;
     state.filtered = state.selCat ? c.streams.filter(ch => ch.category_id === state.selCat) : c.streams;
     renderCats(c.cats); renderVODList(state.filtered, true);
+    setActiveTabForMode("vod");
     return;
   }
   showRenderOverlay("Lade VOD…");
   try {
     const [cats,streams]=await Promise.all([state.client.getVODCategories(),state.client.getVODStreams()]);
-    console.log("[LOAD] vod: " + streams.length + " Filme geladen");
+    epgLog("[LOAD] vod: " + streams.length + " Filme geladen");
     state._apiCache.vod = { cats, streams };
     state.categories=cats; state.channels=streams; state.filtered=streams;
     renderCats(cats); renderVODList(streams);
@@ -3698,6 +3858,7 @@ async function loadVOD() {
     console.error(err);
   } finally {
     hideRenderOverlay();
+    setActiveTabForMode("vod");
   }
 }
 
@@ -3918,7 +4079,7 @@ function renderVODList(items, cached = false) {
         const url=state.client.vodUrl(v.stream_id,v.container_extension||"mp4");
         state.lastPlayInfo = { url, title: v.name };
         $("overlay-title").textContent=v.name;
-        console.log("[SELECT] vod:", v.name);
+        epgLog("[SELECT] vod: " + v.name);
         renderVODInfoPanel(null);
         try {
           const vodInfo = await state.client.getVODInfo(v.stream_id);
@@ -3938,19 +4099,20 @@ function renderVODList(items, cached = false) {
 // ── Serien ────────────────────────────────────────────────────────────────────
 
 async function loadSeries() {
-  console.log("[LOAD] loadSeries");
+  epgLog("[LOAD] loadSeries");
   if (state._apiCache.series) {
-    console.log("[LOAD] series: aus Cache");
+    epgLog("[LOAD] series: aus Cache");
     const c = state._apiCache.series;
     state.categories = c.cats; state.channels = c.streams;
     state.filtered = state.selCat ? c.streams.filter(ch => ch.category_id === state.selCat) : c.streams;
     renderCats(c.cats); renderSeriesList(state.filtered, true);
+    setActiveTabForMode("series");
     return;
   }
   showRenderOverlay("Lade Serien…");
   try {
     const [cats,series]=await Promise.all([state.client.getSeriesCategories(),state.client.getSeries()]);
-    console.log("[LOAD] series: " + series.length + " Serien geladen");
+    epgLog("[LOAD] series: " + series.length + " Serien geladen");
     state._apiCache.series = { cats, streams: series };
     state.categories=cats; state.channels=series; state.filtered=series;
     renderCats(cats); renderSeriesList(series);
@@ -3959,6 +4121,7 @@ async function loadSeries() {
     console.error(err);
   } finally {
     hideRenderOverlay();
+    setActiveTabForMode("series");
   }
 }
 
@@ -4054,7 +4217,7 @@ async function openSeries(series, preserveEpisodeId = false) {
           state.selEpisodeId = el.dataset.epId;
           saveSession();
           $("overlay-title").textContent=el.dataset.title;
-          console.log("[SELECT] series:", el.dataset.title);
+          epgLog("[SELECT] series: " + el.dataset.title);
           renderSeriesInfoPanel(state.currentSeriesInfo, findEpisodeFromSeriesInfo(info, el.dataset.epId));
           queuePlay(url, el.dataset.title);
         } catch(playErr) {
@@ -4074,15 +4237,16 @@ async function openSeries(series, preserveEpisodeId = false) {
 // ── Radio ────────────────────────────────────────────────────────────────────
 
 async function loadRadio() {
-  console.log("[LOAD] loadRadio");
+  epgLog("[LOAD] loadRadio");
   showRenderOverlay("Lade Radio…");
   if (state._apiCache.radio) {
-    console.log("[LOAD] radio: aus Cache");
+    epgLog("[LOAD] radio: aus Cache");
     const c = state._apiCache.radio;
     state.categories = c.cats; state.channels = c.streams;
     state.filtered = state.selCat ? c.streams.filter(ch => ch.category_id === state.selCat) : c.streams;
     renderCats(c.cats); renderRadioList(state.filtered, true);
     hideRenderOverlay();
+    setActiveTabForMode("radio");
     return;
   }
   $("cat-list").innerHTML='<div class="cat-item" style="color:var(--text2)">Lädt…</div>';
@@ -4116,6 +4280,7 @@ async function loadRadio() {
   console.error(err);
 } finally {
   hideRenderOverlay();
+  setActiveTabForMode("radio");
 }
 }
 
@@ -4168,7 +4333,7 @@ async function selectRadio(ch) {
 
   const url = state.client.liveUrl(ch.stream_id);
   state.lastPlayInfo = { url, title: ch.name };
-  console.log("[SELECT] radio:", ch.name);
+  epgLog("[SELECT] radio: " + ch.name);
   queuePlay(url, ch.name);
 }
 
@@ -4236,6 +4401,20 @@ $("btn-mute").addEventListener("click", () => {
 function _escapeHtml(text) {
   const map = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" };
   return text.replace(/[&<>"']/g, c => map[c]);
+}
+
+function _decodeHtmlEntities(text) {
+  if (!text || typeof text !== "string") return text;
+  const map = {
+    "&amp;": "&",
+    "&lt;": "<",
+    "&gt;": ">",
+    "&quot;": '"',
+    "&#039;": "'",
+    "&#x27;": "'",
+    "&apos;": "'"
+  };
+  return text.replace(/&(?:amp|lt|gt|quot|#039|#x27|apos);/g, m => map[m]);
 }
 
 function setStatus(type, msg) {
@@ -4310,11 +4489,11 @@ function _refreshEpgLog() {
   if (!_logPausedState[panelKey]) container.scrollTop = container.scrollHeight;
 }
 
-function _refreshEpgExtendedLog() {
-  const container = $("panel-epg-extended-log-content");
+function _refreshApiLog() {
+  const container = $("panel-api-log-content");
   if (!container) return;
-  let entries = _epgExtendedLogBuffer;
-  const panelKey = "epg-extended-log";
+  let entries = _apiLogBuffer;
+  const panelKey = "api-log";
   if (_logFilterState[panelKey]?.trim()) {
     const q = _logFilterState[panelKey].trim().toLowerCase();
     entries = entries.filter(l => l.toLowerCase().includes(q));
@@ -4340,7 +4519,7 @@ function _refreshCurrentLogPanel() {
   if (state.activePanel === "log") _refreshMpvLog();
   else if (state.activePanel === "renderer-log") _refreshRendererLog();
   else if (state.activePanel === "epg-log") _refreshEpgLog();
-  else if (state.activePanel === "epg-extended-log") _refreshEpgExtendedLog();
+  else if (state.activePanel === "api-log") _refreshApiLog();
   else if (state.activePanel === "debug-log") _refreshDebugLog();
 }
 
@@ -4358,9 +4537,9 @@ function clearLogsForPanel(panelKey) {
       _epgLogBuffer.length = 0;
       _refreshEpgLog();
       break;
-    case "epg-extended-log":
-      _epgExtendedLogBuffer.length = 0;
-      _refreshEpgExtendedLog();
+    case "api-log":
+      _apiLogBuffer.length = 0;
+      _refreshApiLog();
       break;
     case "debug-log":
       _debugLogBuffer.length = 0;
@@ -4408,11 +4587,12 @@ function epgLog(msg) {
   _epgLogBuffer.push(line);
   if (_epgLogBuffer.length > 300) _epgLogBuffer.shift();
   
-  // Speichere auch im erweiterten Log wenn es ein LOAD-* Eintrag ist
-  if (msg.startsWith("[LOAD-")) {
-    _epgExtendedLogBuffer.push(line);
-    if (_epgExtendedLogBuffer.length > 500) _epgExtendedLogBuffer.shift();
-    if (state.activePanel === "epg-extended-log" && !_logPausedState["epg-extended-log"]) _refreshEpgExtendedLog();
+  // Speichere auch im API-Log wenn es ein API-, PROFILE-, LOAD-, PLAY-, SELECT-Eintrag ist
+  if (msg.startsWith("[LOAD-") || msg.startsWith("[LOAD] ") || msg.startsWith("[API] ") || 
+      msg.startsWith("[PROFILE]") || msg.startsWith("[PLAY] ") || msg.startsWith("[SELECT]")) {
+    _apiLogBuffer.push(line);
+    if (_apiLogBuffer.length > 500) _apiLogBuffer.shift();
+    if (state.activePanel === "api-log" && !_logPausedState["api-log"]) _refreshApiLog();
   }
   
   if (state.activePanel === "epg-log" && !_logPausedState["epg-log"]) _refreshEpgLog();

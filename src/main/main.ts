@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell, Menu } from "electron";
+﻿import { app, BrowserWindow, ipcMain, shell, Menu, screen } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 import * as os from "os";
@@ -107,6 +107,65 @@ function saveWindowState(state: WindowState) {
     console.warn("[WindowState] saveWindowState() failed:", msg, "- using cached state");
     // Cache bleibt valid, File schreiben wird beim nächsten Event versucht
   }
+}
+
+// ─── Window Bounds Validator (für Multi-Monitor und Off-Screen Recovery) ────
+//
+// Ensures, dass gespeicherte Fensterpositionen noch gültig sind.
+// Falls Monitor entfernt wurde oder Position außerhalb liegt → primary display.
+
+function validateAndCorrectWindowBounds(state: WindowState): WindowState {
+  if (!state.width || !state.height || state.x === undefined || state.y === undefined) {
+    return state;
+  }
+
+  const displays = screen.getAllDisplays();
+  if (displays.length === 0) {
+    console.warn("[WindowBounds] No displays found, using default position");
+    return { ...state, x: 0, y: 0 };
+  }
+
+  const windowRect = {
+    left: state.x,
+    top: state.y,
+    right: state.x + state.width,
+    bottom: state.y + state.height,
+  };
+
+  const MIN_VISIBLE_PX = 50;
+  let isValid = false;
+
+  for (const display of displays) {
+    const bounds = display.bounds;
+    const intersection = {
+      left: Math.max(windowRect.left, bounds.x),
+      top: Math.max(windowRect.top, bounds.y),
+      right: Math.min(windowRect.right, bounds.x + bounds.width),
+      bottom: Math.min(windowRect.bottom, bounds.y + bounds.height),
+    };
+
+    const overlapWidth = Math.max(0, intersection.right - intersection.left);
+    const overlapHeight = Math.max(0, intersection.bottom - intersection.top);
+
+    if (overlapWidth >= MIN_VISIBLE_PX && overlapHeight >= MIN_VISIBLE_PX) {
+      isValid = true;
+      break;
+    }
+  }
+
+  if (isValid) {
+    console.log(`[WindowBounds] Position valid: (${state.x}, ${state.y}) on display`);
+    return state;
+  }
+
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const bounds = primaryDisplay.bounds;
+  const correctedX = bounds.x + Math.max(0, (bounds.width - (state.width || 1280)) / 2);
+  const correctedY = bounds.y + Math.max(0, (bounds.height - (state.height || 800)) / 2);
+
+  console.warn(`[WindowBounds] Position off-screen: (${state.x}, ${state.y}) => moved to (${correctedX}, ${correctedY})`);
+
+  return { ...state, x: correctedX, y: correctedY };
 }
 
 // ─── PS Script Runner ────────────────────────────────────────────────────────
@@ -245,6 +304,13 @@ class MpvManager {
       ` [WD]::SetWindowLong($h, [WD]::GWL_STYLE, $s) | Out-Null`,
       ` [WD]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 0, 0, [WD]::SWP_NOMOVE -bor [WD]::SWP_NOSIZE -bor [WD]::SWP_NOZORDER -bor [WD]::SWP_FRAMECHANGED -bor [WD]::SWP_NOOWNERZORDER) | Out-Null`,
     ], "xs_window_decor.ps1", 2000);
+    
+    // KRITISCH: Nach Dekoration-Wechsel mpv-Grenzen neu berechnen
+    // Die Titelleistenhöhe hat sich geändert → Viewport muss angepasst werden
+    // Dies ist notwendig für Konsistenz mit renderer.js sendBounds() Logic
+    setTimeout(() => {
+      this.applyBounds();
+    }, 50);
   }
 
   // ── mpv HWND via PowerShell EnumWindows suchen ────────────────────────────
@@ -379,6 +445,13 @@ class MpvManager {
   // ── MoveWindow — relative Koordinaten, auf Content-Area geclamp ──────────
 
   private doMoveWindow(mpvHwnd: string): void {
+    // WICHTIG: Wenn mpv versteckt ist (_mpvHidden=true), darf Viewport NICHT geändert werden!
+    // setViewport() wird auch beim UI-Toggle aufgerufen, könnte mpv sichtbar machen
+    if (this._mpvHidden) {
+      console.log("[MPV] doMoveWindow: SKIPPED because _mpvHidden=true (mpv hidden, protecting from viewport changes)");
+      return;
+    }
+
     // Clamp: mpv darf nie außerhalb des Content-Bereichs liegen
     const x = Math.max(0, this.vp.x);
     const y = Math.max(0, this.vp.y);
@@ -470,7 +543,9 @@ class MpvManager {
     }
 
     if (!mpvHwnd) {
-      console.log("[EMBED] mpv-Fenster nicht gefunden");
+      console.error("[EMBED] KRITISCH: mpv-Fenster nicht gefunden nach 5 Sekunden Suche — embedMpv fehlgeschlagen!");
+      console.error("[EMBED] mpv-Prozess mit PID " + pid + " läuft möglicherweise noch, wurde aber nicht eingebettet");
+      // WICHTIG: this.mpvHwnd bleibt null — showMpv() wird versuchen, das HWND später zu reparieren
       return;
     }
 
@@ -494,7 +569,7 @@ class MpvManager {
       ], "xs_show.ps1", 2000);
       this.embedded = true;
       this.startParentCheck();
-      console.log("[EMBED] Fenster eingebettet und sichtbar (persistent + Watchdog)");
+      console.log("[EMBED] ✓ Fenster erfolgreich eingebettet (HWND=" + mpvHwnd + ")");
 
       // ── Resize-Bounce: Electron-Fenster um 1px vergrößern und zurück ──
       // Dies triggert ein natives WM_SIZE-Event das Windows an alle
@@ -821,6 +896,10 @@ class MpvManager {
   hideMpv(): void {
     console.log("[MPV] hideMpv hwnd=" + this.mpvHwnd);
     if (!this.mpvHwnd) return;
+    // WICHTIG: Setze _mpvHidden Flag BEVOR ShowWindow() aufgerufen wird
+    // Dies verhindert, dass doMoveWindow() die Viewport ändert während mpv versteckt ist
+    this._mpvHidden = true;
+    console.log(`[MPV] _mpvHidden set to TRUE (mpv hidden, overlay visible)`);
     runPs([
       "Add-Type -Language CSharp -TypeDefinition @'",
       "using System; using System.Runtime.InteropServices;",
@@ -832,16 +911,57 @@ class MpvManager {
 
   showMpv(): void {
     console.log("[MPV] showMpv hwnd=" + this.mpvHwnd);
-    if (!this.mpvHwnd) return;
-    this._mpvHidden = false;
-    console.log(`[MPV] _mpvHidden set to FALSE (mpv visible, Overlay hidden)`);
-    runPs([
-      "Add-Type -Language CSharp -TypeDefinition @'",
-      "using System; using System.Runtime.InteropServices;",
-      "public class SM { [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int cmd); }",
-      "'@",
-      `[SM]::ShowWindow([IntPtr]${this.mpvHwnd}, 8) | Out-Null`,
-    ], "xs_showm.ps1", 1000);
+    
+    // KRITISCH: Wenn HWND vorhanden, nutze es direkt
+    if (this.mpvHwnd) {
+      this._mpvHidden = false;
+      console.log(`[MPV] _mpvHidden set to FALSE (mpv visible, Overlay hidden)`);
+      runPs([
+        "Add-Type -Language CSharp -TypeDefinition @'",
+        "using System; using System.Runtime.InteropServices;",
+        "public class SM { [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int cmd); }",
+        "'@",
+        `[SM]::ShowWindow([IntPtr]${this.mpvHwnd}, 8) | Out-Null`,
+      ], "xs_showm.ps1", 1000);
+      return;
+    }
+    
+    // FALLBACK: HWND nicht vorhanden — versuche, mpv neu zu initialisieren
+    // Dies passiert nach Crashes oder wenn embedMpv() fehlgeschlagen ist
+    console.log("[MPV] showMpv called but hwnd is NULL — attempting to recover");
+    
+    // Schritt 1: Prüfe ob mpv-Prozess noch läuft
+    const pid = this.process?.pid ?? this.existingPid;
+    if (pid) {
+      // mpv läuft noch — versuche, das HWND neu zu finden
+      console.log("[MPV] showMpv: mpv still running (pid=" + pid + ") — searching for HWND");
+      const hwnd = this.findMpvHwnd(pid);
+      if (hwnd) {
+        console.log("[MPV] showMpv: Found HWND via recovery: " + hwnd);
+        this.mpvHwnd = hwnd;
+        this._mpvHidden = false;
+        runPs([
+          "Add-Type -Language CSharp -TypeDefinition @'",
+          "using System; using System.Runtime.InteropServices;",
+          "public class SM { [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int cmd); }",
+          "'@",
+          `[SM]::ShowWindow([IntPtr]${hwnd}, 8) | Out-Null`,
+        ], "xs_showm.ps1", 1000);
+        return;
+      } else {
+        console.warn("[MPV] showMpv: mpv running but HWND not found — may have crashed");
+      }
+    } else {
+      console.log("[MPV] showMpv: no mpv process running");
+    }
+    
+    // FALLBACK 2: Starte mpv neu wenn nicht vorhanden
+    // Dies ist die letzte Rettung um Overlay sichtbar zu machen
+    console.log("[MPV] showMpv: Attempting to initialize mpv");
+    this.init().catch(err => {
+      console.error("[MPV] showMpv: init() failed:", err);
+      console.warn("[MPV] showMpv: COULD NOT RECOVER - mpv is not available, overlay will remain visible");
+    });
   }
 
   quit(): Promise<void> {
@@ -938,7 +1058,10 @@ function createWindow() {
   const appIcon = path.join(__dirname, "..", "..", "ressources", "logo.ico");
 
   // Lade gespeicherte Window-State vor Fenster-Erstellung (inkl. windowDecoration)
-  const savedState = loadWindowState();
+  let savedState = loadWindowState();
+  // Validiere und korrigiere Bounds (falls Monitor entfernt oder Position off-screen)
+  savedState = validateAndCorrectWindowBounds(savedState);
+  
   const windowDecorationEnabled = savedState.windowDecoration !== false; // Default: true
   console.log(`[WINDOW-CREATE] windowDecoration from window-state.json: ${savedState.windowDecoration}, computed: ${windowDecorationEnabled}`);
   
@@ -960,7 +1083,7 @@ function createWindow() {
     show: false,
   };
 
-  // Wende Position an, wenn gespeichert (mit Validierung)
+  // Wende Position an, wenn gespeichert und validiert
   if (typeof savedState.x === "number" && Number.isFinite(savedState.x) && 
       typeof savedState.y === "number" && Number.isFinite(savedState.y)) {
     windowConfig.x = Math.round(savedState.x);
@@ -994,7 +1117,15 @@ function createWindow() {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const bounds = mainWindow.getBounds();
     // WICHTIG: Merge mit aktueller windowDecoration um Konsistenz zu bewahren
-    saveWindowState({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, windowDecoration: _windowStateCached.windowDecoration });
+    // Validiere Bounds vor dem Speichern, um konsistente Werte zu garantieren
+    const validatedBounds = validateAndCorrectWindowBounds({ 
+      x: bounds.x, 
+      y: bounds.y, 
+      width: bounds.width, 
+      height: bounds.height, 
+      windowDecoration: _windowStateCached.windowDecoration 
+    });
+    saveWindowState(validatedBounds);
   });
   mainWindow.on("move", () => {
     notify();
@@ -1002,11 +1133,23 @@ function createWindow() {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const bounds = mainWindow.getBounds();
     // WICHTIG: Merge mit aktueller windowDecoration um Konsistenz zu bewahren
-    saveWindowState({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, windowDecoration: _windowStateCached.windowDecoration });
+    // Validiere Bounds vor dem Speichern, um konsistente Werte zu garantieren
+    const validatedBounds = validateAndCorrectWindowBounds({ 
+      x: bounds.x, 
+      y: bounds.y, 
+      width: bounds.width, 
+      height: bounds.height, 
+      windowDecoration: _windowStateCached.windowDecoration 
+    });
+    saveWindowState(validatedBounds);
   });
 
   mpv.setWindow(mainWindow);
   console.log("[MPV] Pfad: " + findMpv());
+  
+  // Debug: Fensterposition und -größe protokollieren
+  const finalBounds = mainWindow.getBounds();
+  console.log(`[WINDOW-CREATE] Final bounds: (${finalBounds.x}, ${finalBounds.y}) ${finalBounds.width}x${finalBounds.height}`);
 }
 
 // ─── Dependency Checker: mpv & ffmpeg prüfen/installieren ───────────────────
@@ -1202,6 +1345,15 @@ ipcMain.handle("window:setPosition", (_, x: number, y: number) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     if (typeof x !== "number" || typeof y !== "number" || Number.isNaN(x) || Number.isNaN(y)) return;
     mainWindow.setPosition(Math.round(x), Math.round(y));
+    // KRITISCH: Nach Position-Änderung in window-state.json speichern
+    // Dies ist notwendig für Konsistenz mit renderer.js
+    const bounds = mainWindow.getBounds();
+    saveWindowState({ 
+      x: Math.round(x), 
+      y: Math.round(y), 
+      width: bounds.width, 
+      height: bounds.height 
+    });
   } catch (err) {
     console.warn("[WINDOW] setPosition failed", err);
   }
