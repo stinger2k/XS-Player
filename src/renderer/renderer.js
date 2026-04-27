@@ -3893,6 +3893,8 @@ async function loadVOD() {
     setActiveTabForMode("vod");
     return;
   }
+  // Liste leeren und Loading-State anzeigen
+  $("ch-list").innerHTML = loadingHTML("Lade VOD-Filme…");
   showRenderOverlay("Lade VOD…");
   try {
     const [cats,streams]=await Promise.all([state.client.getVODCategories(),state.client.getVODStreams()]);
@@ -3986,6 +3988,10 @@ function formatFrameRate(value) {
 function renderStreamInfoPanel(data) {
   const panel = $("panel-stream-info");
   if (!panel) return;
+  
+  // Null-Check: Stream-Info Panel-Felder existieren nicht auf Login-Seite
+  if (!$("inf-codec")) return;
+  
   let block = panel.querySelector(".vod-info-block");
   if (!block) {
     block = document.createElement("div");
@@ -4172,6 +4178,8 @@ async function loadSeries() {
     setActiveTabForMode("series");
     return;
   }
+  // Liste leeren und Loading-State anzeigen
+  $("ch-list").innerHTML = loadingHTML("Lade Serien…");
   showRenderOverlay("Lade Serien…");
   try {
     const [cats,series]=await Promise.all([state.client.getSeriesCategories(),state.client.getSeries()]);
@@ -4245,7 +4253,10 @@ async function loadSeriesInfo(series) {
       cl.innerHTML='<div class="cat-item" style="color:var(--red);padding:12px">Fehler: Ungültige Serien-Daten</div>';
       return;
     }
+    // Aktualisiere Stream-Info-Panel mit der Serie (zeigt erste Episode Info)
     renderSeriesInfoPanel(info, null);
+    // Aktualisiere auch Stream-Info oben rechts
+    renderStreamInfoPanel(info);
   } catch(err) {
     console.error("[SERIES ERROR]", err);
     cl.innerHTML=`<div class="cat-item" style="color:var(--red);padding:12px">Fehler: ${err.message}</div>`;
