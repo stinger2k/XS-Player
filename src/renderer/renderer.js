@@ -110,6 +110,34 @@ function isBase64String(s) {
 
 // ── Xtream API ─────────────────────────────────────────────────────────────────
 
+// Hilfsfunktion zur Maskierung sensibler Daten in Logs
+function maskSensitiveData(data) {
+  if (!data) return data;
+  if (typeof data === 'string') {
+    // Maskiere Passwörter in URLs
+    data = data.replace(/([?&]password=)[^&]*/gi, '$1*****');
+    // Maskiere Passwörter in JSON-ähnlichen Strings
+    data = data.replace(/password["\s]*[:=][^,}"]*/gi, 'password: "*****"');
+    // Maskiere Token/Keys
+    data = data.replace(/([?&]token=)[^&]*/gi, '$1*****');
+    data = data.replace(/([?&]auth=)[^&]*/gi, '$1*****');
+    return data;
+  }
+  if (typeof data === 'object') {
+    const masked = Array.isArray(data) ? [...data] : { ...data };
+    for (const key in masked) {
+      if (key.toLowerCase().includes('password') || 
+          key.toLowerCase().includes('token') || 
+          key.toLowerCase().includes('auth') ||
+          key.toLowerCase().includes('secret')) {
+        masked[key] = '*****';
+      }
+    }
+    return masked;
+  }
+  return data;
+}
+
 class XtreamClient {
   constructor(cfg) {
     this.base = cfg.baseUrl.replace(/\/$/, "");
