@@ -199,7 +199,7 @@ input, textarea, select, button {
 
 /* EPG-Overlay: zeigt aktuellen Sendeeintrag wenn UI ausgeblendet */
 .epg-overlay {
-  position: absolute; top: 66.66vh; left: 50%; transform: translateX(-50%); z-index: 9998;
+  position: fixed; top: 66.66vh; left: 50%; transform: translateX(-50%); z-index: 9998;
   background: rgba(10, 10, 18, 0.85); backdrop-filter: blur(12px);
   border: 0.5px solid rgba(255, 255, 255, 0.12);
   border-radius: 8px;

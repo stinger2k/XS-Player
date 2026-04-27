@@ -65,23 +65,17 @@
         <div class="overlay-sub"   id="overlay-sub">Rechtsklick → Kanalliste öffnen</div>
       </div>
     </div>
-    <!-- EPG-Overlay: zeigt aktuellen Eintrag wenn UI ausgeblendet -->
-    <div id="epg-overlay" class="epg-overlay hidden">
-      <div class="epg-overlay-content">
-        <div class="epg-overlay-time" id="epg-overlay-time">–</div>
-        <div class="epg-overlay-title" id="epg-overlay-title">–</div>
-        <div class="epg-overlay-desc" id="epg-overlay-desc"></div>
-      </div>
-    </div>
-    <!-- EPG-Overlay: zeigt aktuellen Eintrag wenn UI ausgeblendet -->
-    <div id="epg-overlay" class="epg-overlay hidden">
-      <div class="epg-overlay-content">
-        <div class="epg-overlay-time" id="epg-overlay-time">–</div>
-        <div class="epg-overlay-title" id="epg-overlay-title">–</div>
-        <div class="epg-overlay-desc" id="epg-overlay-desc"></div>
-      </div>
+  </div>
+
+  <!-- EPG-Overlay: zeigt aktuellen Eintrag wenn UI ausgeblendet — ÜBER mpv (z-index: 9998) -->
+  <div id="epg-overlay" class="epg-overlay hidden">
+    <div class="epg-overlay-content">
+      <div class="epg-overlay-time" id="epg-overlay-time">–</div>
+      <div class="epg-overlay-title" id="epg-overlay-title">–</div>
+      <div class="epg-overlay-desc" id="epg-overlay-desc"></div>
     </div>
   </div>
+
   <div id="resize-handles" class="resize-handles">
     <div class="resize-handle resize-n" data-dir="n"></div>
     <div class="resize-handle resize-s" data-dir="s"></div>
