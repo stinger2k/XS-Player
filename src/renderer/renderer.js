@@ -3132,6 +3132,7 @@ let _epgChannelId = null;
 let _epgStreamId = null;
 let _epgEntries = [];     // Gespeicherte EPG-Daten für Live-Update
 let _epgTimer = null;     // Periodischer Timer für aktive-Zeile-Update
+let _epgOverlayHideTimer = null;  // Timer für Auto-Hide des Overlays nach 5 Sekunden
 
 // ── Channel-Subtitle Cache ────────────────────────────────────────────────────
 const _channelSubtitleStore = new Map();  // Map<stream_id, { title, timestamp }>
@@ -3918,6 +3919,7 @@ function stopEPGTimer() {
 
 /**
  * Aktualisiert das EPG-Overlay mit dem aktuellen Sendeeintrag
+ * Zeigt Overlay für 5 Sekunden, dann Auto-Hide
  */
 function updateEpgOverlay() {
   const now = Date.now() / 1000;
@@ -3933,6 +3935,7 @@ function updateEpgOverlay() {
 
   if (!activeEntry) {
     overlay.classList.add("hidden");
+    clearEpgOverlayHideTimer();
     return;
   }
 
@@ -3963,6 +3966,35 @@ function updateEpgOverlay() {
   $("epg-overlay-time").textContent = `${time}–${endTime}`;
   $("epg-overlay-title").textContent = title;
   $("epg-overlay-desc").textContent = desc || "–";
+
+  // Zeige Overlay und starte Auto-Hide-Timer
+  if (overlay.classList.contains("hidden")) {
+    overlay.classList.remove("hidden");
+  }
+  scheduleEpgOverlayHide();
+}
+
+/**
+ * Plant das Auto-Hide des EPG-Overlays nach 5 Sekunden
+ */
+function scheduleEpgOverlayHide() {
+  clearEpgOverlayHideTimer();
+  _epgOverlayHideTimer = setTimeout(() => {
+    const overlay = $("epg-overlay");
+    if (overlay && !overlay.classList.contains("hidden")) {
+      overlay.classList.add("hidden");
+    }
+  }, 5000);  // 5 Sekunden
+}
+
+/**
+ * Löscht den Auto-Hide-Timer
+ */
+function clearEpgOverlayHideTimer() {
+  if (_epgOverlayHideTimer) {
+    clearTimeout(_epgOverlayHideTimer);
+    _epgOverlayHideTimer = null;
+  }
 }
 
 /**
@@ -3987,10 +4019,12 @@ function updateEpgOverlayVisibility() {
   const shouldShow = infoPanelHidden && tabBarHidden && isLiveOrRadio && hasEPG;
 
   if (shouldShow) {
-    overlay.classList.remove("hidden");
-    updateEpgOverlay();  // Aktualisiere Inhalt sofort
+    // Aktualisiere Inhalt und starte Auto-Hide-Timer
+    updateEpgOverlay();
   } else {
+    // Verstecke Overlay und lösche Timer
     overlay.classList.add("hidden");
+    clearEpgOverlayHideTimer();
   }
 }
 

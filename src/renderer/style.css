@@ -199,17 +199,18 @@ input, textarea, select, button {
 
 /* EPG-Overlay: zeigt aktuellen Sendeeintrag wenn UI ausgeblendet */
 .epg-overlay {
-  position: absolute; top: 60px; left: 20px; z-index: 120;
-  background: rgba(10, 10, 18, 0.75); backdrop-filter: blur(10px);
-  border: 0.5px solid rgba(255, 255, 255, 0.1);
-  border-radius: 6px;
-  padding: 12px 16px;
-  max-width: 400px;
+  position: absolute; top: 66.66vh; left: 50%; transform: translateX(-50%); z-index: 120;
+  background: rgba(10, 10, 18, 0.85); backdrop-filter: blur(12px);
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 14px 18px;
+  max-width: 420px;
   color: var(--text0);
-  transition: opacity 0.2s;
-  pointer-events: none;
+  transition: opacity 0.25s ease;
+  pointer-events: auto;
+  cursor: default;
 }
-.epg-overlay.hidden { opacity: 0; display: none; }
+.epg-overlay.hidden { opacity: 0; pointer-events: none; display: none; }
 .epg-overlay-time {
   font-family: var(--mono); font-size: 11px; color: var(--text1);
   letter-spacing: 0.05em; margin-bottom: 6px;
