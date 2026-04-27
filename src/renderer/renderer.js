@@ -310,7 +310,7 @@ const SETTINGS_MENU = [
 const state = {
   client: null, mode: "live",
   categories: [], channels: [], filtered: [],
-  selCat: null, selCatPerMode: { live: null, vod: null, series: null, radio: null }, selCh: null, playing: false, paused: false,
+  selCat: null, selCatPerMode: { live: null, vod: null, series: null, radio: null }, selCh: null, selChPerMode: { live: null, vod: null, series: null, radio: null }, playing: false, paused: false,
   profiles: [], activeProfile: null,
   editingProfileId: null, formMode: "connect",
   // UI visibility + enabled status (checkbox)
@@ -516,6 +516,7 @@ function saveSession() {
   const data = {
     mode: state.mode,
     selCatPerMode: state.selCatPerMode,
+    selChPerMode: state.selChPerMode,
     streamId: state.selCh || null,
     seriesId: state.selSeriesId || null,
     episodeId: state.selEpisodeId || null,
@@ -590,6 +591,7 @@ function loadSession() {
       
       state.resumeEnabled = data.resumeEnabled !== false;
       state.selCatPerMode = data.selCatPerMode || { live: null, vod: null, series: null, radio: null };
+      state.selChPerMode = data.selChPerMode || { live: null, vod: null, series: null, radio: null };
       state.volume = Number.isFinite(data.volume) ? data.volume : state.volume;
       state.showLogTabs = data.showLogTabs !== false;
       state.windowDecoration = data.windowDecoration !== false;
@@ -2623,6 +2625,7 @@ document.querySelectorAll(".nav-pill").forEach(btn => {
     } else {
       showStreamsContent();
       state.selCat = state.selCatPerMode[state.mode] || null;
+      state.selCh = state.selChPerMode[state.mode] || null;
       saveSession();
       $("search").value = "";
       // Scroll-Position der Kanalliste zurücksetzen beim Moduswechsel
@@ -3052,6 +3055,7 @@ async function selectChannel(ch) {
   state.selSeriesId = null;
   state.selEpisodeId = null;
   state.selCh = ch.stream_id;
+  state.selChPerMode[state.mode] = ch.stream_id;
   state.currentEpgChannelId = ch.epg_channel_id || ch.name || null;
   saveSession();
   $("overlay-title").textContent = ch.name; $("overlay-sub").textContent = "Startet…";
@@ -4220,10 +4224,11 @@ function renderSeriesList(items, cached = false) {
         if (e.target.closest(".vod-play-button")) return;
         const s = state.filtered[+el.dataset.idx];
         cl.querySelectorAll(".ch-item[data-type='series']").forEach(x=>x.classList.remove("active"));
-        el.classList.add("active");
+        // NICHT als aktiv markieren beim Cover-Klick (nur Info zeigen)
+        // el.classList.add("active");  <- ENTFERNT
         state.selSeriesId = String(s.series_id);
-        // Behalte selEpisodeId - nicht auf null zurücksetzen beim Info-Klick
-        // Dies ermöglicht Session-Resume mit der letzten Episode
+        // Setze selEpisodeId auf null - Cover-Klick zeigt nur Info, startet keinen Stream
+        state.selEpisodeId = null;
         saveSession();
         $("overlay-title").textContent = s.name;
         epgLog("[SELECT] series: " + s.name);
@@ -4434,6 +4439,7 @@ async function selectRadio(ch) {
   state.selSeriesId = null;
   state.selEpisodeId = null;
   state.selCh = ch.stream_id;
+  state.selChPerMode[state.mode] = ch.stream_id;
   saveSession();
   $("overlay-title").textContent = ch.name;
   $("overlay-sub").textContent   = "♪ Radio · AAC · GPU-Audio";
