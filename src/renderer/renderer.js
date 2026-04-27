@@ -1573,7 +1573,7 @@ debugLog("[BOOT] renderer startup");
   api.onPlaying(({ title }) => {
     console.log("[UI] onPlaying:", title);
     const displayTitle = title || state.lastPlayInfo?.title || "Active";
-    setStatus("live", `▶  ${displayTitle}`);
+    setStatus("live", "Play");
     $("player-overlay").classList.add("hidden");
     $("osd-channel").textContent = displayTitle;
     state.playing = true;
@@ -1590,7 +1590,7 @@ debugLog("[BOOT] renderer startup");
   });
   api.onStopped(() => {
     console.log("[UI] onStopped");
-    setStatus("idle", "Gestoppt");
+    setStatus("idle", "Stop");
     state.playing = false;
     state.paused = false;
     $("btn-play-pause").textContent = "▶";
@@ -4066,12 +4066,18 @@ function renderVODList(items, cached = false) {
     const activeClass = state.selCh === v.stream_id ? " active" : "";
     const ratingLabel = getVodRatingLabel(v);
     return `<div class="ch-item vod-item${activeClass}" data-idx="${i}">
-      ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, v.name.slice(0,3).toUpperCase(), "vod-icon")}
+      <div class="vod-cover-wrapper">
+        ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, v.name.slice(0,3).toUpperCase(), "vod-icon")}
+        <div class="vod-play-button" data-play-idx="${i}" title="Stream starten">
+          <svg viewBox="0 0 24 24" width="48" height="48"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+        </div>
+      </div>
       <div class="ch-info"><div class="ch-name">${v.name}</div><div class="ch-now">${v.container_extension?.toUpperCase()||"VOD"} · ${ratingLabel}</div></div>
     </div>`;
   }, 200, cached).then(() => {
     cl.querySelectorAll(".ch-item").forEach(el=>{
-      el.addEventListener("click",async()=>{
+      el.addEventListener("click",async(e)=>{
+        if (e.target.closest(".vod-play-button")) return;
         const v=state.filtered[+el.dataset.idx];
         cl.querySelectorAll(".ch-item").forEach(x=>x.classList.remove("active"));
         el.classList.add("active");
@@ -4089,8 +4095,18 @@ function renderVODList(items, cached = false) {
           console.warn("[VOD] get_vod_info failed", err);
           renderVODInfoPanel(null);
         }
-        queuePlay(url, v.name);
       });
+      const playBtn = el.querySelector(".vod-play-button");
+      if (playBtn) {
+        playBtn.addEventListener("click", (e)=>{
+          e.stopPropagation();
+          const v=state.filtered[+el.dataset.idx];
+          const url=state.client.vodUrl(v.stream_id,v.container_extension||"mp4");
+          state.lastPlayInfo = { url, title: v.name };
+          epgLog("[PLAY] vod: " + v.name);
+          queuePlay(url, v.name);
+        });
+      }
     });
     maybePlaySelectedItem();
   });
@@ -4134,19 +4150,59 @@ function renderSeriesList(items, cached = false) {
     const isPlaying = state.selEpisodeId && String(state.selSeriesId) === String(s.series_id);
     const activeClass = isPlaying ? " active" : "";
     return `<div class="ch-item vod-item${activeClass}" data-idx="${i}" data-type="series">
-      ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, s.name.slice(0,3).toUpperCase(), "vod-icon")}
+      <div class="vod-cover-wrapper">
+        ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, s.name.slice(0,3).toUpperCase(), "vod-icon")}
+        <div class="vod-play-button" data-play-idx="${i}" title="Episoden laden">
+          <svg viewBox="0 0 24 24" width="48" height="48"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+        </div>
+      </div>
       <div class="ch-info"><div class="ch-name">${s.name}</div><div class="ch-now">${s.genre||"Serie"} · ${s.rating||"–"} ★</div></div>
       <span style="color:var(--text2);font-size:11px;padding-right:4px">${isPlaying ? "▶" : ""}</span>
     </div>`;
   }, 200, cached).then(() => {
-    cl.querySelectorAll(".ch-item[data-type='series']").forEach(el=>
-      el.addEventListener("click",()=>{
+    cl.querySelectorAll(".ch-item[data-type='series']").forEach(el=>{
+      el.addEventListener("click",async(e)=>{
+        if (e.target.closest(".vod-play-button")) return;
+        const s = state.filtered[+el.dataset.idx];
         cl.querySelectorAll(".ch-item[data-type='series']").forEach(x=>x.classList.remove("active"));
         el.classList.add("active");
-        openSeries(state.filtered[+el.dataset.idx]);
-      }));
+        state.selSeriesId = String(s.series_id);
+        state.selEpisodeId = null;
+        saveSession();
+        $("overlay-title").textContent = s.name;
+        epgLog("[SELECT] series: " + s.name);
+        await loadSeriesInfo(s);
+      });
+      const playBtn = el.querySelector(".vod-play-button");
+      if (playBtn) {
+        playBtn.addEventListener("click", (e)=>{
+          e.stopPropagation();
+          const s = state.filtered[+el.dataset.idx];
+          cl.querySelectorAll(".ch-item[data-type='series']").forEach(x=>x.classList.remove("active"));
+          el.classList.add("active");
+          epgLog("[PLAY] series: " + s.name);
+          openSeries(s);
+        });
+      }
+    });
     scrollToActiveSeriesSeason();
   });
+}
+
+async function loadSeriesInfo(series) {
+  const cl=$("ch-list");
+  try {
+    const info = await state.client.getSeriesInfo(series.series_id);
+    state.currentSeriesInfo = info;
+    if (!info || !info.episodes) {
+      cl.innerHTML='<div class="cat-item" style="color:var(--red);padding:12px">Fehler: Ungültige Serien-Daten</div>';
+      return;
+    }
+    renderSeriesInfoPanel(info, null);
+  } catch(err) {
+    console.error("[SERIES ERROR]", err);
+    cl.innerHTML=`<div class="cat-item" style="color:var(--red);padding:12px">Fehler: ${err.message}</div>`;
+  }
 }
 
 async function openSeries(series, preserveEpisodeId = false) {
@@ -4194,10 +4250,13 @@ async function openSeries(series, preserveEpisodeId = false) {
           const ext=ep.container_extension||"mkv";
           const title=`${series.name} S${String(season).padStart(2,"0")}E${String(ep.episode_num).padStart(2,"0")}`;
           const activeClass = String(state.selEpisodeId) === String(ep.id) ? " active" : "";
+          const coverUrl = series.cover || series.stream_icon || "";
+          const hue = (series.series_id * 61) % 360;
           html+=`<div class="ch-item${activeClass}" data-ep-id="${ep.id}" data-ext="${ext}" data-title="${title}">
-            <span class="ch-num">${ep.episode_num}</span>
+            ${imgTag(coverUrl, "ch-icon-img", hue, series.name.slice(0,3).toUpperCase(), "ch-icon")}
             <div class="ch-info"><div class="ch-name">${ep.title||`Episode ${ep.episode_num}`}</div>
             <div class="ch-now">${ext.toUpperCase()} · ${ep.info?.duration||"–"}</div></div>
+            <span class="ch-num">${String(ep.episode_num).padStart(2,"0")}</span>
           </div>`;
         });
       }
@@ -4217,8 +4276,7 @@ async function openSeries(series, preserveEpisodeId = false) {
           state.selEpisodeId = el.dataset.epId;
           saveSession();
           $("overlay-title").textContent=el.dataset.title;
-          epgLog("[SELECT] series: " + el.dataset.title);
-          renderSeriesInfoPanel(state.currentSeriesInfo, findEpisodeFromSeriesInfo(info, el.dataset.epId));
+          epgLog("[PLAY] series: " + el.dataset.title);
           queuePlay(url, el.dataset.title);
         } catch(playErr) {
           console.error("[PLAY ERROR]", playErr);
@@ -4359,7 +4417,7 @@ $("btn-play-pause").addEventListener("click", async () => {
     const paused = await api.isPaused();
     state.paused = paused;
     $("btn-play-pause").textContent = paused ? "▶" : "⏸";
-    setStatus(paused ? "pause" : "live", paused ? "Pause" : `▶  ${state.lastPlayInfo?.title || "Active"}`);
+    setStatus(paused ? "pause" : "live", paused ? "Pause" : "Play");
     console.log("[UI] pause toggle → paused:", paused);
   } else {
     // Gestoppt: letzten Stream erneut abspielen
@@ -4374,7 +4432,7 @@ $("btn-stop").addEventListener("click", async () => {
   updateOverlayPosition(_lastMpvBounds.x, _lastMpvBounds.y, _lastMpvBounds.width, _lastMpvBounds.height);
   $("overlay-title").textContent="Kanal wählen";
   $("overlay-sub").textContent="Rechtsklick → Kanalliste öffnen";
-  setStatus("idle","Gestoppt");
+  setStatus("idle","Stop");
 });
 $("btn-prev").addEventListener("click", () => navigateChannel(-1));
 $("btn-next").addEventListener("click", () => navigateChannel(+1));
@@ -4441,11 +4499,6 @@ function parseCodecInfo(info) {
     const proto = info.match(/protocol[:\s]+([A-Za-z0-9]+)/i)?.[1];
     if (proto) $("inf-proto").textContent = proto.toUpperCase();
   }
-
-  if (lower.includes("paused")) setStatus("pause", "Pause");
-  else if (lower.includes("stopped") || lower.includes("idle")) setStatus("idle", "Gestoppt");
-  else if (lower.includes("playing")) setStatus("live", "Active");
-  else if (lower.includes("error") || lower.includes("404")) setStatus("err", "Fehler");
 }
 
 // ── mpv-Log: mpv stderr/stdout direkt ins Panel (wie epgLog/rLog) ────────────
@@ -4555,17 +4608,6 @@ function mpvLog(msg) {
   if (_mpvLogBuffer.length > 1000) _mpvLogBuffer.shift();
 
   if (!_logPausedState["log"]) _refreshMpvLog();
-
-  // Status Updates
-  if (msg.match(/(http.*404|404 Not Found)/i)) {
-    setStatus("err", "HTTP 404");
-  }
-  if (msg.match(/(pause|paused)/i)) {
-    setStatus("pause", "Pause");
-  }
-  if (msg.match(/(stream not found|connection timed out)/i)) {
-    setStatus("err", "Fehler");
-  }
 }
 
 function debugLog(msg) {
@@ -4584,12 +4626,17 @@ function debugLog(msg) {
 
 function epgLog(msg) {
   const line = `[${_ts()}] ${msg}`;
-  _epgLogBuffer.push(line);
-  if (_epgLogBuffer.length > 300) _epgLogBuffer.shift();
   
-  // Speichere auch im API-Log wenn es ein API-, PROFILE-, LOAD-, PLAY-, SELECT-Eintrag ist
+  // Nur speichern in EPG-Log wenn es nicht API, LOAD oder PLAY ist
+  if (!msg.startsWith("[LOAD-") && !msg.startsWith("[LOAD] ") && 
+      !msg.startsWith("[API] ") && !msg.startsWith("[PLAY] ")) {
+    _epgLogBuffer.push(line);
+    if (_epgLogBuffer.length > 300) _epgLogBuffer.shift();
+  }
+  
+  // Speichere im API-Log wenn es ein API-, LOAD-, PLAY-, PROFILE-, oder SELECT-Eintrag ist
   if (msg.startsWith("[LOAD-") || msg.startsWith("[LOAD] ") || msg.startsWith("[API] ") || 
-      msg.startsWith("[PROFILE]") || msg.startsWith("[PLAY] ") || msg.startsWith("[SELECT]")) {
+      msg.startsWith("[PLAY] ") || msg.startsWith("[PROFILE]") || msg.startsWith("[SELECT]")) {
     _apiLogBuffer.push(line);
     if (_apiLogBuffer.length > 500) _apiLogBuffer.shift();
     if (state.activePanel === "api-log" && !_logPausedState["api-log"]) _refreshApiLog();
