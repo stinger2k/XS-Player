@@ -3114,6 +3114,7 @@ async function selectChannel(ch) {
   $("inf-mpv").textContent = "–";
   $("inf-fmt").textContent = "–";
   loadEPG(ch.stream_id);
+  showEpgOverlayForChannelSwitch();  // Zeige Overlay für 5 Sekunden bei Kanalwechsel
   const url=state.client.liveUrl(ch.stream_id);
   state.lastPlayInfo = { url, title: ch.name };
   epgLog("[SELECT] channel: " + ch.name);
@@ -3934,6 +3935,16 @@ function updateEpgOverlay() {
   });
 
   if (!activeEntry) {
+    // Kein EPG verfügbar - zeige Kanalnamen wenn verfügbar
+    if (state.selCh) {
+      const channel = state.channels?.find(ch => ch.stream_id === state.selCh);
+      if (channel) {
+        $("epg-overlay-time").textContent = state.mode === "radio" ? "♪ Radio" : "Live TV";
+        $("epg-overlay-title").textContent = channel.name || "–";
+        $("epg-overlay-desc").textContent = channel.epg_channel_id ? "Keine EPG-Daten" : "–";
+        return;
+      }
+    }
     overlay.classList.add("hidden");
     clearEpgOverlayHideTimer();
     return;
@@ -3995,6 +4006,22 @@ function clearEpgOverlayHideTimer() {
     clearTimeout(_epgOverlayHideTimer);
     _epgOverlayHideTimer = null;
   }
+}
+
+/**
+ * Zeigt EPG-Overlay für 5 Sekunden bei Kanalwechsel
+ * Ignoriert den normalen Sichtbarkeitsstatus (Info-Panel)
+ */
+function showEpgOverlayForChannelSwitch() {
+  const overlay = $("epg-overlay");
+  if (!overlay) return;
+  
+  // Zeige Overlay IMMER bei Kanalwechsel (egal ob Info-Panel sichtbar ist)
+  overlay.classList.remove("hidden");
+  updateEpgOverlay();
+  
+  // Starte Auto-Hide Timer
+  scheduleEpgOverlayHide();
 }
 
 /**
@@ -4644,6 +4671,7 @@ async function selectRadio(ch) {
   state.lastPlayInfo = { url, title: ch.name };
   epgLog("[SELECT] radio: " + ch.name);
   queuePlay(url, ch.name);
+  showEpgOverlayForChannelSwitch();  // Zeige Overlay für 5 Sekunden bei Kanalwechsel
 }
 
 // ── Search ────────────────────────────────────────────────────────────────────
