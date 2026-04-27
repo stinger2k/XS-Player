@@ -4222,11 +4222,14 @@ function renderSeriesList(items, cached = false) {
         cl.querySelectorAll(".ch-item[data-type='series']").forEach(x=>x.classList.remove("active"));
         el.classList.add("active");
         state.selSeriesId = String(s.series_id);
-        state.selEpisodeId = null;
+        // Behalte selEpisodeId - nicht auf null zurücksetzen beim Info-Klick
+        // Dies ermöglicht Session-Resume mit der letzten Episode
         saveSession();
         $("overlay-title").textContent = s.name;
         epgLog("[SELECT] series: " + s.name);
+        showRenderOverlay("Laden…");
         await loadSeriesInfo(s);
+        hideRenderOverlay();
       });
       const playBtn = el.querySelector(".vod-play-button");
       if (playBtn) {
