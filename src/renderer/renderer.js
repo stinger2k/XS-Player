@@ -4137,12 +4137,13 @@ function renderVODList(items, cached = false) {
         if (e.target.closest(".vod-play-button")) return;
         const v=state.filtered[+el.dataset.idx];
         cl.querySelectorAll(".ch-item").forEach(x=>x.classList.remove("active"));
-        el.classList.add("active");
-        state.selCh = v.stream_id; saveSession();
-        const url=state.client.vodUrl(v.stream_id,v.container_extension||"mp4");
-        state.lastPlayInfo = { url, title: v.name };
+        // NICHT als aktiv markieren beim Cover-Klick (nur Info zeigen)
+        // el.classList.add("active");  <- ENTFERNT
+        state.selCh = null;  // Nicht speichern - nur Info anzeigen
+        saveSession();
         $("overlay-title").textContent=v.name;
         epgLog("[SELECT] vod: " + v.name);
+        showRenderOverlay("Laden…");
         renderVODInfoPanel(null);
         try {
           const vodInfo = await state.client.getVODInfo(v.stream_id);
@@ -4152,14 +4153,21 @@ function renderVODList(items, cached = false) {
           console.warn("[VOD] get_vod_info failed", err);
           renderVODInfoPanel(null);
         }
+        hideRenderOverlay();
       });
       const playBtn = el.querySelector(".vod-play-button");
       if (playBtn) {
         playBtn.addEventListener("click", (e)=>{
           e.stopPropagation();
           const v=state.filtered[+el.dataset.idx];
+          cl.querySelectorAll(".ch-item").forEach(x=>x.classList.remove("active"));
+          el.classList.add("active");
+          state.selCh = v.stream_id;
+          state.selChPerMode[state.mode] = v.stream_id;
+          saveSession();
           const url=state.client.vodUrl(v.stream_id,v.container_extension||"mp4");
           state.lastPlayInfo = { url, title: v.name };
+          $("overlay-title").textContent=v.name;
           epgLog("[PLAY] vod: " + v.name);
           queuePlay(url, v.name);
         });
