@@ -4261,21 +4261,19 @@ function renderSeriesList(items, cached = false) {
 }
 
 async function loadSeriesInfo(series) {
-  const cl=$("ch-list");
+  // NUR Serie-Metadaten + StreamInfo laden (SCHNELL für Cover-Klick)
   try {
     const info = await state.client.getSeriesInfo(series.series_id);
     state.currentSeriesInfo = info;
-    if (!info || !info.episodes) {
-      cl.innerHTML='<div class="cat-item" style="color:var(--red);padding:12px">Fehler: Ungültige Serien-Daten</div>';
+    if (!info) {
+      epgLog("[SERIES] Ungültige Serien-Daten");
       return;
     }
-    // Aktualisiere Stream-Info-Panel mit der Serie (zeigt erste Episode Info)
-    renderSeriesInfoPanel(info, null);
-    // Aktualisiere auch Stream-Info oben rechts
+    // Aktualisiere Stream-Info oben rechts (schnelle Anzeige)
     renderStreamInfoPanel(info);
   } catch(err) {
     console.error("[SERIES ERROR]", err);
-    cl.innerHTML=`<div class="cat-item" style="color:var(--red);padding:12px">Fehler: ${err.message}</div>`;
+    epgLog("[SERIES] Fehler beim Laden: " + err.message);
   }
 }
 
