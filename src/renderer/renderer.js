@@ -2689,6 +2689,8 @@ function setActiveTabForMode(mode) {
 
 async function loadLiveChannels() {
   epgLog("[LOAD] loadLiveChannels");
+  // Verstecke alte VOD/Series Stream-Info
+  renderVODInfoPanel(null);
   if (state._apiCache.live) {
     epgLog("[LOAD] live: aus Cache");
     const c = state._apiCache.live;
@@ -4389,6 +4391,8 @@ async function openSeries(series, preserveEpisodeId = false) {
 
 async function loadRadio() {
   epgLog("[LOAD] loadRadio");
+  // Verstecke alte VOD/Series Stream-Info
+  renderVODInfoPanel(null);
   showRenderOverlay("Lade Radio…");
   if (state._apiCache.radio) {
     epgLog("[LOAD] radio: aus Cache");
