@@ -240,6 +240,14 @@ body.window-decoration-off .resize-handles {
 .resize-sw { bottom: 0; left: 0; cursor: nesw-resize; }
 .resize-se { bottom: 0; right: 0; cursor: nwse-resize; }
 .osd-top.hidden { display: none !important; }
+.osd-drag-zone {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 150;
+  height: var(--osd-h);
+  opacity: 0; pointer-events: auto; touch-action: none;
+  -webkit-app-region: drag;
+}
+.osd-drag-zone:hover { cursor: grab; }
+.osd-drag-zone:active { cursor: grabbing; }
 .osd-top button,
 .osd-top input,
 .osd-top label,
