@@ -4314,54 +4314,70 @@ async function openSeries(series, preserveEpisodeId = false) {
       renderSeriesInfoPanel(info);
       return;
     }
-    let html=`<div class="ch-item" id="btn-back-series" style="color:var(--acc);border-left:2px solid var(--acc)">
+    
+    // Rendere mit Chunks für große Episode-Listen
+    let backBtnHtml=`<div class="ch-item" id="btn-back-series" style="color:var(--acc);border-left:2px solid var(--acc)">
       <div class="ch-info"><div class="ch-name">← Zurück</div></div></div>`;
+    cl.innerHTML = backBtnHtml;
+    
+    // Sammle alle Episode-Items
+    const allEpisodes = [];
     seasons.forEach(season=>{
-      html+=`<div class="cat-item" style="color:var(--text1);font-size:11px;padding:8px 14px 4px;pointer-events:none">Staffel ${season}</div>`;
-      // Überprüfe, ob episodes[season] ein Array ist, um Fehler zu vermeiden
+      allEpisodes.push({ type: 'season-header', season });
       const seasonEpisodes = episodes[season];
       if (Array.isArray(seasonEpisodes)) {
         seasonEpisodes.forEach(ep=>{
-          // Sicherstellen, dass ep die notwendigen Eigenschaften hat
-          if (!ep || !ep.id || !ep.episode_num) return; // Überspringe ungültige Episoden
-          const ext=ep.container_extension||"mkv";
-          const title=`${series.name} S${String(season).padStart(2,"0")}E${String(ep.episode_num).padStart(2,"0")}`;
-          const activeClass = String(state.selEpisodeId) === String(ep.id) ? " active" : "";
-          const coverUrl = series.cover || series.stream_icon || "";
-          const hue = (series.series_id * 61) % 360;
-          html+=`<div class="ch-item${activeClass}" data-ep-id="${ep.id}" data-ext="${ext}" data-title="${title}">
-            ${imgTag(coverUrl, "ch-icon-img", hue, series.name.slice(0,3).toUpperCase(), "ch-icon")}
-            <div class="ch-info"><div class="ch-name">${ep.title||`Episode ${ep.episode_num}`}</div>
-            <div class="ch-now">${ext.toUpperCase()} · ${ep.info?.duration||"–"}</div></div>
-            <span class="ch-num">${String(ep.episode_num).padStart(2,"0")}</span>
-          </div>`;
+          if (ep && ep.id && ep.episode_num) {
+            allEpisodes.push({ type: 'episode', season, episode: ep, series });
+          }
         });
       }
     });
-    cl.innerHTML=html;
+    
+    // Rendere mit Chunks (30 Items pro Chunk = schneller als monolithisches HTML)
+    await renderChunked(cl, allEpisodes, (item, i) => {
+      if (item.type === 'season-header') {
+        return `<div class="cat-item" style="color:var(--text1);font-size:11px;padding:8px 14px 4px;pointer-events:none">Staffel ${item.season}</div>`;
+      }
+      const ep = item.episode;
+      const ext = ep.container_extension || "mkv";
+      const title = `${item.series.name} S${String(item.season).padStart(2,"0")}E${String(ep.episode_num).padStart(2,"0")}`;
+      const activeClass = String(state.selEpisodeId) === String(ep.id) ? " active" : "";
+      const coverUrl = item.series.cover || item.series.stream_icon || "";
+      const hue = (item.series.series_id * 61) % 360;
+      return `<div class="ch-item${activeClass}" data-ep-id="${ep.id}" data-ext="${ext}" data-title="${title}">
+        ${imgTag(coverUrl, "ch-icon-img", hue, item.series.name.slice(0,3).toUpperCase(), "ch-icon")}
+        <div class="ch-info"><div class="ch-name">${ep.title||`Episode ${ep.episode_num}`}</div>
+        <div class="ch-now">${ext.toUpperCase()} · ${ep.info?.duration||"–"}</div></div>
+        <span class="ch-num">${String(ep.episode_num).padStart(2,"0")}</span>
+      </div>`;
+    }, 30);
+    
     renderSeriesInfoPanel(info, state.selEpisodeId ? findEpisodeFromSeriesInfo(info, state.selEpisodeId) : null);
+    
     // Event-Listener für Zurück-Button hinzufügen
     $("btn-back-series")?.addEventListener("click",()=>renderSeriesList(state.filtered));
-    // Event-Listener für Episoden hinzufügen
-    cl.querySelectorAll(".ch-item[data-ep-id]").forEach(el=>{
-      el.addEventListener("click",async()=>{
-        try {
-          cl.querySelectorAll(".ch-item[data-ep-id]").forEach(x=>x.classList.remove("active"));
-          el.classList.add("active");
-          const url=state.client.seriesUrl(el.dataset.epId,el.dataset.ext);
-          state.lastPlayInfo = { url, title: el.dataset.title };
-          state.selEpisodeId = el.dataset.epId;
-          saveSession();
-          $("overlay-title").textContent=el.dataset.title;
-          epgLog("[PLAY] series: " + el.dataset.title);
-          queuePlay(url, el.dataset.title);
-        } catch(playErr) {
-          console.error("[PLAY ERROR]", playErr);
-          // Zeige Fehler im UI, ohne die gesamte UI zum Crash zu bringen
-          cl.innerHTML=`<div class="cat-item" style="color:var(--red);padding:12px">Fehler beim Abspielen: ${playErr.message}</div>`;
-        }
-      });
+    
+    // Event-Delegation statt einzelne Event-Listener (viel schneller!)
+    cl.addEventListener("click", async(e)=>{
+      const epEl = e.target.closest(".ch-item[data-ep-id]");
+      if (!epEl) return;
+      try {
+        cl.querySelectorAll(".ch-item[data-ep-id]").forEach(x=>x.classList.remove("active"));
+        epEl.classList.add("active");
+        const url=state.client.seriesUrl(epEl.dataset.epId,epEl.dataset.ext);
+        state.lastPlayInfo = { url, title: epEl.dataset.title };
+        state.selEpisodeId = epEl.dataset.epId;
+        saveSession();
+        $("overlay-title").textContent=epEl.dataset.title;
+        epgLog("[PLAY] series: " + epEl.dataset.title);
+        queuePlay(url, epEl.dataset.title);
+      } catch(playErr) {
+        console.error("[PLAY ERROR]", playErr);
+        cl.innerHTML=`<div class="cat-item" style="color:var(--red);padding:12px">Fehler beim Abspielen: ${playErr.message}</div>`;
+      }
     });
+    
     scrollToActiveSeriesSeason();
   } catch(err) {
     console.error("[SERIES ERROR]", err);
