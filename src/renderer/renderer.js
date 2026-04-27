@@ -3096,6 +3096,9 @@ let _epgStreamId = null;
 let _epgEntries = [];     // Gespeicherte EPG-Daten für Live-Update
 let _epgTimer = null;     // Periodischer Timer für aktive-Zeile-Update
 
+// ── Channel-Subtitle Cache ────────────────────────────────────────────────────
+const _channelSubtitleStore = new Map();  // Map<stream_id, { title, timestamp }>
+
 function parseXMLTVTime(s) {
   if (!s) return 0;
   const m = s.trim().match(/^([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})(?:([+-])([0-9]{2})([0-9]{2})?|Z)?$/i);
@@ -3436,6 +3439,30 @@ async function initEPGStore() {
 // Aktualisiert .ch-now aller sichtbaren Live-Kanal-Elemente aus dem epgStore
 
 // SCHRITT 3: Chunked-Refresh für Senderlisten-Labels (requestIdleCallback)
+// ────────────────────────────────────────────────────────────────────────────
+// Channel-Subtitle Cache Helpers
+// ────────────────────────────────────────────────────────────────────────────
+function getChannelSubtitleFromCache(streamId) {
+  const cached = _channelSubtitleStore.get(streamId);
+  if (cached) {
+    // Cache-Validität: 60 Sekunden
+    if (Date.now() - cached.timestamp < 60000) {
+      return cached.title;
+    } else {
+      // Cache ist abgelaufen, entfernen
+      _channelSubtitleStore.delete(streamId);
+    }
+  }
+  return null;
+}
+
+function setChannelSubtitleToCache(streamId, title) {
+  _channelSubtitleStore.set(streamId, {
+    title: title,
+    timestamp: Date.now()
+  });
+}
+
 // Wenn channels übergeben: nur die (sichtbar in Kategorie)
 // Sonst: alle Channels in #ch-list (alle Kategorien)
 // Updates passieren SOFORT pro Chunk (Echtzeit-Rendering)
@@ -3462,6 +3489,7 @@ function refreshAllChannelSubtitlesChunked(channels = null) {
 
   let offset = 0;
   let chunkCount = 0;
+  let cacheMissCount = 0;
 
   function processChunk(deadline) {
     const chunkStartIdx = offset;
@@ -3474,34 +3502,53 @@ function refreshAllChannelSubtitlesChunked(channels = null) {
       const ch = toProcess[offset++];
       if (!ch || !ch.epg_channel_id) continue;
 
-      const entries = getEPGForChannel(ch.epg_channel_id);
-      const active = entries.find(e => now >= e.start_timestamp && now < e.stop_timestamp);
-
-      let displayTitle = "";
-      if (active && active.title) {
-        // Dekodiere nur wenn Base64-ähnlich (API-EPG, nicht XMLTV)
-        if (/^[A-Za-z0-9+/]*={0,2}$/.test(active.title)) {
-          displayTitle = XtreamClient.decodeEPG(active.title);
-        } else {
-          // XMLTV: bereits Klartext
-          displayTitle = active.title;
-        }
-      }
-
-      // Fallback auf channel_id wenn kein gültiger Titel
-      if (!displayTitle || displayTitle === "[Ungültige Zeichenfolge]") {
-        displayTitle = ch.epg_channel_id || ch.name || "Live";
-      }
-
       const el = document.querySelector(`#ch-list .ch-item[data-stream-id="${ch.stream_id}"]`);
       if (!el) continue;
 
       const label = el.querySelector(".ch-now");
-      if (label && label.textContent !== displayTitle) {
+      if (!label) continue;
+
+      // 1. Erst aus Cache versuchen
+      let displayTitle = getChannelSubtitleFromCache(ch.stream_id);
+      
+      if (displayTitle) {
+        // Cache gefunden - sofort anzeigen
+        if (label.textContent !== displayTitle) {
+          label.textContent = displayTitle;
+          ch.now_playing_title = displayTitle;
+          itemsInChunk++;
+        }
+      } else {
+        // 2. Cache nicht vorhanden - von EPG laden
+        cacheMissCount++;
+        const entries = getEPGForChannel(ch.epg_channel_id);
+        const active = entries.find(e => now >= e.start_timestamp && now < e.stop_timestamp);
+
+        let newTitle = "";
+        if (active && active.title) {
+          // Dekodiere nur wenn Base64-ähnlich (API-EPG, nicht XMLTV)
+          if (/^[A-Za-z0-9+/]*={0,2}$/.test(active.title)) {
+            newTitle = XtreamClient.decodeEPG(active.title);
+          } else {
+            // XMLTV: bereits Klartext
+            newTitle = active.title;
+          }
+        }
+
+        // Fallback auf channel_id wenn kein gültiger Titel
+        if (!newTitle || newTitle === "[Ungültige Zeichenfolge]") {
+          newTitle = ch.epg_channel_id || ch.name || "Live";
+        }
+
+        // In Cache speichern
+        setChannelSubtitleToCache(ch.stream_id, newTitle);
+
         // ECHTZEIT-UPDATE: Sofort rendern nach jedem Item
-        label.textContent = displayTitle;
-        ch.now_playing_title = displayTitle;
-        itemsInChunk++;
+        if (label.textContent !== newTitle) {
+          label.textContent = newTitle;
+          ch.now_playing_title = newTitle;
+          itemsInChunk++;
+        }
       }
     }
 
@@ -3519,7 +3566,7 @@ function refreshAllChannelSubtitlesChunked(channels = null) {
       }
     } else {
       // Alle fertig
-      epgLog(`[EPG-REFRESH] Alle ${toProcess.length} Labels in ${chunkCount} Chunks aktualisiert`);
+      epgLog(`[EPG-REFRESH] ${toProcess.length} Labels in ${chunkCount} Chunks (${cacheMissCount} Cache-Misses)`);
     }
   }
 
