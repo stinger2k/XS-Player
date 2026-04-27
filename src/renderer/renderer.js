@@ -3948,19 +3948,24 @@ function normalizeVodInfoResponse(vodInfo) {
 function getVodInfoValue(info, keys, fallbackSources = []) {
   if (!info || typeof info !== "object") return undefined;
   const sources = [info, ...fallbackSources].filter(src => src && typeof src === "object");
+  
+  // Schnelle Suche: Case-sensitive erst, dann case-insensitive
+  for (const source of sources) {
+    for (const key of keys) {
+      const val = source[key];
+      if (val !== undefined && val !== null && val !== "") return val;
+    }
+  }
+  
+  // Case-insensitive Fallback (NUR wenn schnelle Suche fehlgeschlagen)
   for (const source of sources) {
     const lowerKeys = Object.keys(source).reduce((map, k) => {
       map[k.toLowerCase()] = source[k];
       return map;
     }, {});
     for (const key of keys) {
-      if (source[key] !== undefined && source[key] !== null && source[key] !== "") {
-        return source[key];
-      }
       const lower = lowerKeys[key.toLowerCase()];
-      if (lower !== undefined && lower !== null && lower !== "") {
-        return lower;
-      }
+      if (lower !== undefined && lower !== null && lower !== "") return lower;
     }
   }
   return undefined;
@@ -4002,7 +4007,7 @@ function renderStreamInfoPanel(data) {
     block.className = "vod-info-block";
     panel.insertBefore(block, panel.firstChild);
   }
-  debugLog("[STREAM] raw response: " + JSON.stringify(data));
+  debugLog("[STREAM] processing stream info panel");
   if (!data) {
     resetStreamInfoFields();
     block.innerHTML = "";
@@ -4018,7 +4023,7 @@ function renderStreamInfoPanel(data) {
   }
   const episodeInfo = data && data.episodes ? findEpisodeFromSeriesInfo(data, state.selEpisodeId) || findFirstEpisodeInSeries(data) : null;
   const movieData = data.movie_data || data.movieData || data.movie_data || null;
-  debugLog("[STREAM] normalized info keys: " + Object.keys(info).join(", ") + (episodeInfo ? `, selected_episode=${episodeInfo.id || episodeInfo.episode_num || "unknown"}` : "") + (movieData ? ", movie_data" : ""));
+  debugLog("[STREAM] info keys: " + Object.keys(info).slice(0, 5).join(", ") + (Object.keys(info).length > 5 ? "..." : "") + (episodeInfo ? ", has episode" : "") + (movieData ? ", has movie_data" : ""));
   const title = getVodInfoValue(info, ["name", "name_o", "title", "movie_name"], [movieData]) || state.lastPlayInfo?.title || "";
   const rating = Number(getVodInfoValue(info, ["rating", "imdb_rating", "vote_average"], [movieData]));
   const year = String(getVodInfoValue(info, ["releasedate", "year"], [movieData]) || "").match(/\d{4}/)?.[0] || "";
