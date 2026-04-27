@@ -1152,6 +1152,8 @@ function setUI(key, visible, options = {}) {
     console.log(`[setUI-info-END] visible=${visible}, STATE NACH: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
     // Sync DOM und Icon-Status
     _syncInfoPanelVisibility();
+    // Aktualisiere EPG-Overlay Sichtbarkeit wenn Info-Panel geändert wird
+    setTimeout(updateEpgOverlayVisibility, 130);  // Nach Tab-Bar-Toggle
   }
 }
 
@@ -2741,6 +2743,7 @@ async function loadLiveChannels() {
   } finally {
     hideRenderOverlay();
     setActiveTabForMode("live");
+    updateEpgOverlayVisibility();  // Aktualisiere Overlay-Sichtbarkeit
   }
 }
 
@@ -3672,6 +3675,7 @@ async function loadEPG(streamId) {
         _epgEntries = storeEntries;
         renderEPGEntries(container);
         startEPGTimer();
+        updateEpgOverlayVisibility();  // Zeige Overlay wenn UI ausgeblendet
         return;
       }
     }
@@ -3791,6 +3795,7 @@ async function loadEPG(streamId) {
     })();
     
     startEPGTimer();
+    updateEpgOverlayVisibility();  // Zeige Overlay wenn UI ausgeblendet
     if (activeFound) {
       epgLog("[EPG] Rendering abgeschlossen");
     } else {
@@ -3900,11 +3905,93 @@ function startEPGTimer() {
     if (_epgStoreReady && state.mode === "live") {
       refreshAllChannelSubtitlesChunked(state.filtered);
     }
+    // Aktualisiere EPG-Overlay wenn sichtbar
+    updateEpgOverlay();
   }, 30000);
 }
 
 function stopEPGTimer() {
   if (_epgTimer) { clearInterval(_epgTimer); _epgTimer = null; }
+}
+
+// ── EPG Overlay: zeigt aktuellen Sendeeintrag wenn UI ausgeblendet ──────────
+
+/**
+ * Aktualisiert das EPG-Overlay mit dem aktuellen Sendeeintrag
+ */
+function updateEpgOverlay() {
+  const now = Date.now() / 1000;
+  const overlay = $("epg-overlay");
+  if (!overlay) return;
+
+  // Finde den aktuellen (aktiven) EPG-Eintrag
+  const activeEntry = _epgEntries.find(e => {
+    const start = +e.start_timestamp;
+    const stop = +e.stop_timestamp;
+    return now >= start && now < stop;
+  });
+
+  if (!activeEntry) {
+    overlay.classList.add("hidden");
+    return;
+  }
+
+  // Dekodiere Titel und Beschreibung (wie in renderEPGEntries)
+  let title = activeEntry.title || "";
+  if (title && isBase64String(title)) {
+    title = XtreamClient.decodeEPG(title);
+  }
+  title = _decodeHtmlEntities(title);
+
+  let desc = activeEntry.description || "";
+  if (desc && isBase64String(desc)) {
+    desc = XtreamClient.decodeEPG(desc);
+  }
+  desc = _decodeHtmlEntities(desc);
+
+  // Formatiere Zeit
+  const startTs = +activeEntry.start_timestamp;
+  const endTs = +activeEntry.stop_timestamp;
+  const time = new Date(startTs * 1000).toLocaleTimeString("de-DE", { 
+    hour: "2-digit", minute: "2-digit" 
+  });
+  const endTime = new Date(endTs * 1000).toLocaleTimeString("de-DE", { 
+    hour: "2-digit", minute: "2-digit" 
+  });
+
+  // Aktualisiere Overlay
+  $("epg-overlay-time").textContent = `${time}–${endTime}`;
+  $("epg-overlay-title").textContent = title;
+  $("epg-overlay-desc").textContent = desc || "–";
+}
+
+/**
+ * Zeigt/Versteckt EPG-Overlay basierend auf UI-Zustand
+ * Nur sichtbar wenn Info-Panel und Tab-Bar ausgeblendet sind
+ * Nur für Live/Radio-Modi mit EPG-Daten
+ */
+function updateEpgOverlayVisibility() {
+  const overlay = $("epg-overlay");
+  if (!overlay) return;
+
+  // Zeige Overlay nur wenn:
+  // - Info-Panel ausgeblendet ist (state.ui.info === false)
+  // - Tab-Bar ausgeblendet ist (panel-tab-bar hat hidden Klasse)
+  // - Live/Radio-Modus aktiv ist
+  // - EPG-Daten vorhanden sind
+  const infoPanelHidden = !state.ui.info;
+  const tabBarHidden = $("panel-tab-bar")?.classList.contains("hidden");
+  const isLiveOrRadio = ["live", "radio"].includes(state.mode);
+  const hasEPG = _epgEntries.length > 0;
+
+  const shouldShow = infoPanelHidden && tabBarHidden && isLiveOrRadio && hasEPG;
+
+  if (shouldShow) {
+    overlay.classList.remove("hidden");
+    updateEpgOverlay();  // Aktualisiere Inhalt sofort
+  } else {
+    overlay.classList.add("hidden");
+  }
 }
 
 // EPG Refresh Button
@@ -3942,6 +4029,7 @@ async function loadVOD() {
   } finally {
     hideRenderOverlay();
     setActiveTabForMode("vod");
+    updateEpgOverlayVisibility();  // Verstecke Overlay für VOD
   }
 }
 
@@ -4240,6 +4328,7 @@ async function loadSeries() {
   } finally {
     hideRenderOverlay();
     setActiveTabForMode("series");
+    updateEpgOverlayVisibility();  // Verstecke Overlay für Serien
   }
 }
 
@@ -4430,6 +4519,7 @@ async function loadRadio() {
     renderCats(c.cats); renderRadioList(state.filtered, true);
     hideRenderOverlay();
     setActiveTabForMode("radio");
+    updateEpgOverlayVisibility();  // Aktualisiere Overlay-Sichtbarkeit
     return;
   }
   $("cat-list").innerHTML='<div class="cat-item" style="color:var(--text2)">Lädt…</div>';
@@ -4464,6 +4554,7 @@ async function loadRadio() {
 } finally {
   hideRenderOverlay();
   setActiveTabForMode("radio");
+  updateEpgOverlayVisibility();  // Aktualisiere Overlay-Sichtbarkeit
 }
 }
 
