@@ -572,22 +572,24 @@ class MpvManager {
       // Nach ShowWindow wird die Z-Order neu berechnet — wir müssen das korrigieren,
       // damit HTML-UI (insbesondere #epg-overlay) über mpv liegt
       await this.sleep(100);
-      runPs([
-        "Add-Type -Language CSharp -TypeDefinition @'",
-        "using System; using System.Runtime.InteropServices;",
-        "public class ZO {",
-        "  public const int HWND_BOTTOM = -1;",
-        "  public const uint SWP_NOSIZE = 0x0001;",
-        "  public const uint SWP_NOMOVE = 0x0002;",
-        "  public const uint SWP_NOZORDER = 0x0004;",
-        "  public const uint SWP_NOACTIVATE = 0x0010;",
-        "  public const uint SWP_ASYNCWINDOWPOS = 0x4000;",
-        "  [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr h, int hWndInsertAfter, int x, int y, int cx, int cy, uint f);",
-        "}",
-        "'@",
-        `[ZO]::SetWindowPos([IntPtr]${mpvHwnd}, [ZO]::HWND_BOTTOM, 0, 0, 0, 0, [ZO]::SWP_NOSIZE -bor [ZO]::SWP_NOMOVE -bor [ZO]::SWP_NOACTIVATE) | Out-Null`,
-      ], "xs_zorder.ps1", 500);
       
+      // Z-Order Fix mehrfach aufrufen um sicherzustellen dass es funktioniert
+      for (let i = 0; i < 3; i++) {
+        runPs([
+          "Add-Type -Language CSharp -TypeDefinition @'",
+          "using System; using System.Runtime.InteropServices;",
+          "public class ZO {",
+          "  public const int HWND_BOTTOM = -1;",
+          "  public const uint SWP_NOSIZE = 0x0001;",
+          "  public const uint SWP_NOMOVE = 0x0002;",
+          "  public const uint SWP_NOACTIVATE = 0x0010;",
+          "  [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr h, int hWndInsertAfter, int x, int y, int cx, int cy, uint f);",
+          "}",
+          "'@",
+          `[ZO]::SetWindowPos([IntPtr]${mpvHwnd}, [ZO]::HWND_BOTTOM, 0, 0, 0, 0, [ZO]::SWP_NOSIZE -bor [ZO]::SWP_NOMOVE -bor [ZO]::SWP_NOACTIVATE) | Out-Null`,
+        ], `xs_zorder_${i}.ps1`, 300 + (i * 100));
+        await this.sleep(150);
+      }
       this.embedded = true;
       this.startParentCheck();
       console.log("[EMBED] ✓ Fenster erfolgreich eingebettet (HWND=" + mpvHwnd + ") - Z-Order korrigiert");
