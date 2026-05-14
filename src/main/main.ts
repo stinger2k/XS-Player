@@ -1358,13 +1358,23 @@ function createWindow() {
   
   let lastSavedBounds: { x: number; y: number; width: number; height: number } | null = null;
   let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+  let notifyTimer: ReturnType<typeof setTimeout> | null = null;
   
   // Initialisiere mit aktueller Größe um unnötige erste Speicherung zu vermeiden
   const initialBounds = mainWindow.getBounds();
   lastSavedBounds = { x: initialBounds.x, y: initialBounds.y, width: initialBounds.width, height: initialBounds.height };
   
   mainWindow.on("resize", () => {
-    notify();
+    // OPTIMIERUNG: notify() NICHT direkt aufrufen - debounce!
+    // notify() sendet IPC und ruft applyBounds() auf
+    // Bei schnellem Resize: 10 resize-Events/sec × notify() = 10 IPC/sec
+    // Nur die LETZTE Größe ist interessant, daher: debounce 50ms
+    if (notifyTimer) clearTimeout(notifyTimer);
+    notifyTimer = setTimeout(() => {
+      notifyTimer = null;
+      notify();
+    }, 50);
+    
     // OPTIMIERUNG: Speichere nur wenn sich wirklich etwas geändert hat
     // Und mit Debounce 1000ms um SSD-Schreibvorgänge zu reduzieren
     // validateAndCorrectWindowBounds() wird NICHT aufgerufen (Hardware-Abfrage sparen)

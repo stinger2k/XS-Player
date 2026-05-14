@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("HwndMonitor")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+a7be9ddff8cb276f22fce0b0489d0010ba8b3274")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+8836a36e7518f0841fbadb1df0ae0b2cd54cdbe2")]
 [assembly: System.Reflection.AssemblyProductAttribute("HwndMonitor")]
 [assembly: System.Reflection.AssemblyTitleAttribute("HwndMonitor")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

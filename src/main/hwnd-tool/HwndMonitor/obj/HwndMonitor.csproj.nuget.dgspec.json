@@ -1,17 +1,17 @@
 {
   "format": 1,
   "restore": {
-    "e:\\Visual Studio Projects\\xtream-player 2\\src\\main\\hwnd-tool\\HwndMonitor\\HwndMonitor.csproj": {}
+    "E:\\Visual Studio Projects\\xtream-player 2\\src\\main\\hwnd-tool\\HwndMonitor\\HwndMonitor.csproj": {}
   },
   "projects": {
-    "e:\\Visual Studio Projects\\xtream-player 2\\src\\main\\hwnd-tool\\HwndMonitor\\HwndMonitor.csproj": {
+    "E:\\Visual Studio Projects\\xtream-player 2\\src\\main\\hwnd-tool\\HwndMonitor\\HwndMonitor.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "e:\\Visual Studio Projects\\xtream-player 2\\src\\main\\hwnd-tool\\HwndMonitor\\HwndMonitor.csproj",
+        "projectUniqueName": "E:\\Visual Studio Projects\\xtream-player 2\\src\\main\\hwnd-tool\\HwndMonitor\\HwndMonitor.csproj",
         "projectName": "HwndMonitor",
-        "projectPath": "e:\\Visual Studio Projects\\xtream-player 2\\src\\main\\hwnd-tool\\HwndMonitor\\HwndMonitor.csproj",
+        "projectPath": "E:\\Visual Studio Projects\\xtream-player 2\\src\\main\\hwnd-tool\\HwndMonitor\\HwndMonitor.csproj",
         "packagesPath": "C:\\Users\\sting\\.nuget\\packages\\",
-        "outputPath": "e:\\Visual Studio Projects\\xtream-player 2\\src\\main\\hwnd-tool\\HwndMonitor\\obj\\",
+        "outputPath": "E:\\Visual Studio Projects\\xtream-player 2\\src\\main\\hwnd-tool\\HwndMonitor\\obj\\",
         "projectStyle": "PackageReference",
         "fallbackFolders": [
           "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
