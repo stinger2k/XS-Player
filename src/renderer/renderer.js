@@ -229,13 +229,22 @@ class XtreamClient {
       epgLog("[XMLTV] Programme parsed: " + xmltv.programmes.length);
       for (const prog of xmltv.programmes) {
         if (!prog.start || !prog.stop) {
-          epgLog("[XMLTV] programme missing start/stop: " + JSON.stringify({ start: prog.start, stop: prog.stop, channel: prog.channel }));
+          // OPTIMIERUNG: Nur auf Fehler loggen für ERSTE/LETZTE ungültige Programme
+          // Bei 10000 Programmen würde JSON.stringify 10000x aufgerufen!
+          if (!_epgLoggedMissingStart) {
+            epgLog("[XMLTV] programme missing start/stop (first): " + prog.channel);
+            _epgLoggedMissingStart = true;
+          }
           continue;
         }
         const startTs = this._xmltvTimeToUnix(prog.start);
         const stopTs = this._xmltvTimeToUnix(prog.stop);
         if (startTs <= 0 || stopTs <= 0 || stopTs <= startTs) {
-          epgLog("[XMLTV]  programme invalid times: " + JSON.stringify({ start: prog.start, stop: prog.stop, startTs, stopTs }));
+          // OPTIMIERUNG: Nur auf Fehler loggen für ERSTE ungültige Programme
+          if (!_epgLoggedInvalidTimes) {
+            epgLog("[XMLTV] programme invalid times (first): " + prog.channel);
+            _epgLoggedInvalidTimes = true;
+          }
           continue;
         }
 
@@ -703,6 +712,9 @@ const _rendererLogBuffer = [];
 const _epgLogBuffer = [];
 const _apiLogBuffer = [];  // Für API, Profil, Auswahl und Wiedergabe Tracking
 const _debugLogBuffer = [];
+// OPTIMIERUNG: Flags um JSON.stringify() bei jeden Log zu sparen (bei XMLTV mit 10000+ Programmen)
+let _epgLoggedMissingStart = false;
+let _epgLoggedInvalidTimes = false;
 let _lastDebugLogMessage = "";
 
 function _ts() {

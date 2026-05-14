@@ -62,7 +62,11 @@ function loadProfiles(): ProfileStore {
   return { profiles: [], activeProfileId: null };
 }
 function saveProfiles(s: ProfileStore) {
-  try { fs.mkdirSync(path.dirname(profilesPath), { recursive: true }); fs.writeFileSync(profilesPath, JSON.stringify(s, null, 2), "utf8"); } catch {}
+  try { 
+    fs.mkdirSync(path.dirname(profilesPath), { recursive: true }); 
+    // OPTIMIERUNG: Kein pretty-printing für Konfigdateien
+    fs.writeFileSync(profilesPath, JSON.stringify(s), "utf8"); 
+  } catch {}
 }
 
 // ─── Window State Store (before showing window) ──────────────────────────────
