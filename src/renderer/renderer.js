@@ -114,22 +114,56 @@ function isBase64String(s) {
 function maskSensitiveData(data) {
   if (!data) return data;
   if (typeof data === 'string') {
-    // Maskiere Passwörter in URLs
-    data = data.replace(/([?&]password=)[^&]*/gi, '$1*****');
-    // Maskiere Passwörter in JSON-ähnlichen Strings
-    data = data.replace(/password["\s]*[:=][^,}"]*/gi, 'password: "*****"');
-    // Maskiere Token/Keys
-    data = data.replace(/([?&]token=)[^&]*/gi, '$1*****');
-    data = data.replace(/([?&]auth=)[^&]*/gi, '$1*****');
-    return data;
+    let masked = data;
+    
+    // 1. Maskiere Basic-Auth URLs (user:pass@host) - MUSS ZUERST KOMMEN!
+    // Pattern: http(s):// → benutzername : passwort @ host
+    masked = masked.replace(/(https?:\/\/)([^:/@]+):([^@\/]+)@/g, '$1$2:*****@');
+    
+    // 2. Maskiere Passwörter in Query-Parametern (password=, pass=, pwd=)
+    masked = masked.replace(/([?&])(password|pass|pwd)=([^&\s]*)/gi, '$1$2=*****');
+    
+    // 3. Maskiere Username/User in Query-Parametern
+    masked = masked.replace(/([?&])(username|user)=([^&\s]*)/gi, '$1$2=*****');
+    
+    // 4. Maskiere Tokens/Keys/Secrets/Auth in Query-Parametern
+    masked = masked.replace(/([?&])(token|auth|secret|apikey|key|m3u8_token)=([^&\s]*)/gi, '$1$2=*****');
+    
+    // 5. Maskiere Passwörter in JSON-ähnlichen Strings (password: value, pass: value, etc.)
+    masked = masked.replace(/(password|pass|pwd)[\s]*[:=][\s]*["']([^"']*?)["']/gi, '$1: "*****"');
+    
+    // 6. Maskiere Passwörter ohne Anführungszeichen in JSON
+    masked = masked.replace(/(password|pass|pwd)[\s]*[:=][\s]*([^,}\s]+)/gi, '$1: "*****"');
+    
+    // 7. Maskiere Authorization-Header (Basic XXXX, Bearer XXXX)
+    masked = masked.replace(/(Authorization|Authorization:)\s+(Basic|Bearer)\s+\S+/gi, '$1 $2 *****');
+    
+    // 8. Maskiere M3U8 Parameter die verbreitet sind
+    masked = masked.replace(/(?:(?:http|https):\/\/)([^:/@]+):([^@\/]+)@/gi, (match, user) => {
+      return match.replace(/([^:]+):[^@]+@/, '$1:*****@');
+    });
+    
+    // 9. Maskiere M3U8-Stream-URLs mit Pattern /username/password/streamid
+    // Beispiel: http://ip.sltv.be:8080/stinger2k0/bit6o747z8/173450
+    // Wird zu: http://ip.sltv.be:8080/stinger2k0/*****/173450
+    masked = masked.replace(/(https?:\/\/[^\/:]+(?::\d+)?\/[^\/]+\/)([^\/\s]+)(\/)(?=\d)/gi, '$1*****$3');
+    
+    return masked;
   }
   if (typeof data === 'object') {
     const masked = Array.isArray(data) ? [...data] : { ...data };
     for (const key in masked) {
-      if (key.toLowerCase().includes('password') || 
-          key.toLowerCase().includes('token') || 
-          key.toLowerCase().includes('auth') ||
-          key.toLowerCase().includes('secret')) {
+      const lowerKey = key.toLowerCase();
+      if (lowerKey.includes('password') || 
+          lowerKey.includes('token') || 
+          lowerKey.includes('auth') ||
+          lowerKey.includes('secret') ||
+          lowerKey.includes('pass') ||
+          lowerKey.includes('key') ||
+          lowerKey.includes('m3u8') ||
+          lowerKey.includes('apikey') ||
+          lowerKey.includes('username') ||
+          lowerKey.includes('user')) {
         masked[key] = '*****';
       }
     }
@@ -309,11 +343,11 @@ class XtreamClient {
 // ── Settings Menu ────────────────────────────────────────────────────────────
 
 const SETTINGS_MENU = [
-  { id: "caption_ui",     label: "UI-Elemente",           type: "caption"  },
-  { id: "sidebar",     label: "Side-Panel",           type: "checkbox", stateKey: "sidebar" },
-  { id: "info",        label: "Info-Panel",        type: "checkbox", stateKey: "info" },
-  { id: "controls",    label: "Player-Steuerelemente",         type: "checkbox", stateKey: "controls" },
-  { id: "osd",         label: "Titel-Leiste",        type: "checkbox", stateKey: "osd" },
+  { id: "caption_ui",     label: "UI Elements",           type: "caption"  },
+  { id: "sidebar",     label: "Side Panel",           type: "checkbox", stateKey: "sidebar" },
+  { id: "info",        label: "Info Panel",        type: "checkbox", stateKey: "info" },
+  { id: "controls",    label: "Player Controls",         type: "checkbox", stateKey: "controls" },
+  { id: "osd",         label: "Title Bar",        type: "checkbox", stateKey: "osd" },
   { id: "sep1",        label: "",                           type: "separator" },
   { id: "font100",     label: "Font-Scale 100%",          type: "font-checkbox", scale: 1.0 },
   { id: "font110",     label: "Font-Scale 110%",          type: "font-checkbox", scale: 1.1 },
@@ -325,11 +359,11 @@ const SETTINGS_MENU = [
   { id: "icon150",     label: "Icon-Scale 150%",            type: "icon-checkbox", scale: 1.5 },
   { id: "icon200",     label: "Icon-Scale 200%",            type: "icon-checkbox", scale: 2.0 },
   { id: "sep3",        label: "",                           type: "separator" },
-  { id: "caption_lf",     label: "Verhalten",           type: "caption"  },
-  { id: "resume",      label: "Nach Neustart fortsetzen",    type: "checkbox", stateKey: "resumeEnabled" },
-  { id: "window-dec",  label: "Fenster-Dekoration (Neustart erforderlich)",        type: "checkbox", stateKey: "windowDecoration" },
+  { id: "caption_lf",     label: "Behavior",           type: "caption"  },
+  { id: "resume",      label: "Resume after restart",    type: "checkbox", stateKey: "resumeEnabled" },
+  { id: "window-dec",  label: "Window Decoration (Restart required)",        type: "checkbox", stateKey: "windowDecoration" },
   { id: "sep4",        label: "",                           type: "separator" },
-  { id: "log-tabs",    label: "Debug-Tabs anzeigen",       type: "checkbox", stateKey: "showLogTabs" },
+  { id: "log-tabs",    label: "Show Debug Tabs",       type: "checkbox", stateKey: "showLogTabs" },
   { id: "sep5",        label: "",                           type: "separator" },
 ];
 
@@ -463,10 +497,10 @@ function maybePlaySelectedItem() {
   api.play(state.lastPlayInfo.url, state.lastPlayInfo.title).catch(err => console.error("[PLAY ERROR]", err));
 }
 
-// Warte auf electronAPI (Preload muss fertig sein)
+// Wait for electronAPI (Preload must be completed)
 const api = window.electronAPI;
 if (!api) {
-  document.body.innerHTML = '<div style="color:red;padding:2rem;font-family:monospace">FEHLER: electronAPI nicht verfügbar.<br>Preload nicht geladen?<br>Bitte App neu starten.</div>';
+  document.body.innerHTML = '<div style="color:red;padding:2rem;font-family:monospace">ERROR: electronAPI not available.<br>Preload not loaded?<br>Please restart the app.</div>';
   throw new Error("electronAPI not available - preload failed");
 }
 window.api = api;
@@ -475,7 +509,7 @@ api.onDebug(msg => debugLog(msg));
 window.addEventListener("error", (event) => {
   console.error("[GLOBAL ERROR]", event.message, event.error);
   const loginError = $("login-error");
-  if (loginError) loginError.textContent = event.message || "Ein unerwarteter Fehler ist aufgetreten";
+  if (loginError) loginError.textContent = event.message || "An unexpected error occurred";
 });
 window.addEventListener("unhandledrejection", (event) => {
   console.error("[UNHANDLED REJECTION]", event.reason);
@@ -519,7 +553,7 @@ function imgTag(remoteUrl, cssClass, hue, abbr, fallbackClass = "") {
     + `<div class="ch-icon ${fallbackClass} ch-icon-fallback" style="display:none;background:hsl(${hue},40%,20%);color:hsl(${hue},70%,65%)">${abbr}</div>`;
 }
 
-function showRenderOverlay(txt = "Lade Playlist…") {
+function showRenderOverlay(txt = "Loading playlist…") {
   const overlay = $("render-overlay");
   const textEl = $("render-overlay-text");
   if (!overlay || !textEl) return;
@@ -1109,11 +1143,11 @@ function setUI(key, visible, options = {}) {
     const panel = $("info-panel");
     const tabBar = $("panel-tab-bar");
     if (visible) {
-      console.log(`[setUI-info-OPENING] Panel wird sichtbar gemacht (hidden-Klasse entfernen)`);
-      // WICHTIG: Nicht infoCollapsed ändern! Das wird von Tab-Click und Toggle verwaltet
-      // setUI ändert nur die Sichtbarkeit (info flag), nicht den Collapsed-Status
+      console.log(`[setUI-info-OPENING] Panel is being made visible (removing hidden class)`);
+      // IMPORTANT: Don't change infoCollapsed! It's managed by Tab-Click and Toggle
+      // setUI only changes visibility (info flag), not the collapsed status
       panel.classList.remove("hidden", "open");
-      tabBar.classList.remove("hidden");  // Tab-Leiste sichtbar machen
+      tabBar.classList.remove("hidden");  // Make tab bar visible
       requestAnimationFrame(() => panel.classList.add("open"));
       // Letzte aktive Tab-Ansicht wiederherstellen
       if (typeof switchPanel === "function") switchPanel(state.activePanel);
@@ -1152,8 +1186,6 @@ function setUI(key, visible, options = {}) {
     console.log(`[setUI-info-END] visible=${visible}, STATE NACH: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
     // Sync DOM und Icon-Status
     _syncInfoPanelVisibility();
-    // Aktualisiere EPG-Overlay Sichtbarkeit wenn Info-Panel geändert wird
-    setTimeout(updateEpgOverlayVisibility, 130);  // Nach Tab-Bar-Toggle
   }
 }
 
@@ -1586,7 +1618,7 @@ debugLog("[BOOT] renderer startup");
       targetPct = Math.max(25, Math.min(75, targetPct));
       const newHeight = (containerHeight * targetPct) / 100;
       catScroll.style.height = newHeight + "px";
-      console.log("[UI] Kategorien-Höhe wiederhergestellt:", targetPct + "%");
+      console.log("[UI] Categories height restored:", targetPct + "%");
     } else {
       // Retry in 50ms wenn Container noch nicht sichtbar ist
       setTimeout(restoreCatScrollHeightDelayed, 50);
@@ -1744,7 +1776,7 @@ debugLog("[BOOT] renderer startup");
     }
   } catch (err) {
     debugLog("[PROFILE] loadProfilesFromDisk failed: " + (err?.message || err));
-    $("profile-list").innerHTML = '<div style="font-size:12px;color:var(--text2);font-family:var(--mono);padding:4px 0">Profile konnten nicht geladen werden</div>';
+    $("profile-list").innerHTML = '<div style="font-size:12px;color:var(--text2);font-family:var(--mono);padding:4px 0">Profiles could not be loaded</div>';
     $("login-screen").classList.add("active");
     $("player-screen").classList.remove("active");
     updateWindowDecorationDragState();
@@ -2743,7 +2775,6 @@ async function loadLiveChannels() {
   } finally {
     hideRenderOverlay();
     setActiveTabForMode("live");
-    updateEpgOverlayVisibility();  // Aktualisiere Overlay-Sichtbarkeit
   }
 }
 
@@ -2919,11 +2950,33 @@ function getCurrentEPGTitleFromStore(ch) {
     );
     
     if (current && current.title) {
-      return current.title;  // Titel wird in getChannelSubtitle dekodiert
+      return current.title;  // Titel wird in decodeEPGTitle dekodiert
     }
   }
   
   return null;
+}
+
+// ── Einheitliche EPG-Titel-Dekodierung ────────────────────────────────────────
+// Dies ist die SINGLE SOURCE OF TRUTH für Titel-Dekodierung
+// Nutzt strikte Base64-Validierung + HTML-Entity-Dekodierung
+function decodeEPGTitle(title) {
+  if (!title || typeof title !== "string") return "";
+  
+  let decoded = title;
+  const wasBase64 = isBase64String(title);
+  
+  // Schritt 1: Base64-Dekodierung (wenn Titel Base64 ist)
+  if (wasBase64) {
+    decoded = XtreamClient.decodeEPG(title);
+  }
+  
+  // Schritt 2: HTML-Entity-Dekodierung (für &lt;, &gt;, &amp; etc.)
+  if (decoded && typeof decoded === "string") {
+    decoded = _decodeHtmlEntities(decoded);
+  }
+  
+  return decoded;
 }
 
 async function getChannelSubtitle(ch) {
@@ -2936,14 +2989,9 @@ async function getChannelSubtitle(ch) {
   if (_epgStoreReady) {
     const storeTitle = getCurrentEPGTitleFromStore(ch);
     if (storeTitle) {
-      // Dekodiere nur wenn Base64-ähnlich (strikte Prüfung)
-      let decoded = storeTitle;
-      const wasBase64 = isBase64String(storeTitle);
-      if (wasBase64) {
-        decoded = XtreamClient.decodeEPG(storeTitle);
-      }
+      const decoded = decodeEPGTitle(storeTitle);
       if (decoded && decoded.trim()) {
-        decoded = _decodeHtmlEntities(decoded);
+        const wasBase64 = isBase64String(storeTitle);
         epgLog(`[LOAD-Store] "${storeTitle}"${wasBase64 ? ' (B64)' : ''} → "${decoded}" [${chName}]`);
         return decoded;
       }
@@ -2955,13 +3003,9 @@ async function getChannelSubtitle(ch) {
 
   // Priorität 2: API gepollter Titel (ch.now_playing_title)
   if (ch.now_playing_title) {
-    let decoded = ch.now_playing_title;
-    const wasBase64 = isBase64String(ch.now_playing_title);
-    if (wasBase64) {
-      decoded = XtreamClient.decodeEPG(ch.now_playing_title);
-    }
+    const decoded = decodeEPGTitle(ch.now_playing_title);
     if (decoded && decoded.trim()) {
-      decoded = _decodeHtmlEntities(decoded);
+      const wasBase64 = isBase64String(ch.now_playing_title);
       epgLog(`[LOAD-API] "${ch.now_playing_title}"${wasBase64 ? ' (B64)' : ''} → "${decoded}" [${chName}]`);
       return decoded;
     }
@@ -3114,7 +3158,6 @@ async function selectChannel(ch) {
   $("inf-mpv").textContent = "–";
   $("inf-fmt").textContent = "–";
   loadEPG(ch.stream_id);
-  showEpgOverlayForChannelSwitch();  // Zeige Overlay für 5 Sekunden bei Kanalwechsel
   const url=state.client.liveUrl(ch.stream_id);
   state.lastPlayInfo = { url, title: ch.name };
   epgLog("[SELECT] channel: " + ch.name);
@@ -3133,7 +3176,6 @@ let _epgChannelId = null;
 let _epgStreamId = null;
 let _epgEntries = [];     // Gespeicherte EPG-Daten für Live-Update
 let _epgTimer = null;     // Periodischer Timer für aktive-Zeile-Update
-let _epgOverlayHideTimer = null;  // Timer für Auto-Hide des Overlays nach 5 Sekunden
 
 // ── Channel-Subtitle Cache ────────────────────────────────────────────────────
 const _channelSubtitleStore = new Map();  // Map<stream_id, { title, timestamp }>
@@ -3565,13 +3607,8 @@ function refreshAllChannelSubtitlesChunked(channels = null) {
 
         let newTitle = "";
         if (active && active.title) {
-          // Dekodiere nur wenn Base64-ähnlich (API-EPG, nicht XMLTV)
-          if (/^[A-Za-z0-9+/]*={0,2}$/.test(active.title)) {
-            newTitle = XtreamClient.decodeEPG(active.title);
-          } else {
-            // XMLTV: bereits Klartext
-            newTitle = active.title;
-          }
+          // ✓ Nutze einheitliche Dekodier-Funktion (Base64 + HTML-Entities)
+          newTitle = decodeEPGTitle(active.title);
         }
 
         // Fallback auf channel_id wenn kein gültiger Titel
@@ -3667,17 +3704,16 @@ async function loadEPG(streamId) {
   _epgStreamId = streamId;
   _epgChannelId = state.currentEpgChannelId || null;
   const container = $("epg-content");
-  container.innerHTML = '<div class="epg-placeholder">EPG lädt…</div>';
-  epgLog("[EPG] Lade EPG für Stream " + streamId + " (channelId=" + _epgChannelId + ")");
+  container.innerHTML = '<div class="epg-placeholder">EPG loading…</div>';
+  epgLog("[EPG] Loading EPG for stream " + streamId + " (channelId=" + _epgChannelId + ")");
   try {
     if (_epgStoreReady && _epgChannelId) {
       const storeEntries = getEPGForChannel(_epgChannelId);
       if (storeEntries.length) {
-        epgLog("[EPG-STORE] Hit: " + storeEntries.length + " Einträge für " + _epgChannelId);
+        epgLog("[EPG-STORE] Hit: " + storeEntries.length + " entries for " + _epgChannelId);
         _epgEntries = storeEntries;
         renderEPGEntries(container);
         startEPGTimer();
-        updateEpgOverlayVisibility();  // Zeige Overlay wenn UI ausgeblendet
         return;
       }
     }
@@ -3690,8 +3726,8 @@ async function loadEPG(streamId) {
     epgLog("[EPG] short_epg URL: " + shortEpgUrl.toString());
 
     const entries = await state.client.getEPG(streamId, 50);
-    epgLog("[EPG] " + entries.length + " Einträge empfangen");
-    // Normalisiere sofort: Stelle sicher, dass alle Einträge start_timestamp und stop_timestamp verwenden
+    epgLog("[EPG] " + entries.length + " entries received");
+    // Normalize immediately: ensure all entries use start_timestamp and stop_timestamp
     const normalized = entries.map(e => ({
       ...e,
       start_timestamp: +e.start_timestamp || +e.start || 0,
@@ -3699,8 +3735,8 @@ async function loadEPG(streamId) {
     }));
     _epgEntries = normalized;
     if (!entries.length) {
-      container.innerHTML = '<div class="epg-placeholder">Kein EPG verfügbar</div>';
-      epgLog("[EPG] Keine Einträge");
+      container.innerHTML = '<div class="epg-placeholder">No EPG available</div>';
+      epgLog("[EPG] No entries");
       return;
     }
     const activeFound = renderEPGEntries(container);
@@ -3711,7 +3747,7 @@ async function loadEPG(streamId) {
       return (xmltvChannel === shortId || xmltvChannel.includes(shortId) || shortId.includes(xmltvChannel));
     } 
     
-    // Lade vollständige XMLTV IM HINTERGRUND (ergänzend), selbst wenn ein aktiver Eintrag gefunden wurde.
+    // Load complete XMLTV IN BACKGROUND (supplementary), even if active entry was found.
     (async () => {
       try {
         const xmltvUrl = new URL(`${state.client.base}/xmltv.php`);
@@ -3721,16 +3757,16 @@ async function loadEPG(streamId) {
 
         const fullEntries = await state.client.getFullXMLTV(streamId);
         if (_epgStreamId !== streamId) {
-          epgLog("[XMLTV] Stream changed while XMLTV geladen, Ignoriere Ergebnis", { streamId, active: _epgStreamId });
+          epgLog("[XMLTV] Stream changed while XMLTV loaded, ignore result", { streamId, active: _epgStreamId });
         } else if (fullEntries.length === 0) {
-          epgLog("[XMLTV] XMLTV hat keine neuen Einträge geliefert");
+          epgLog("[XMLTV] XMLTV provided no new entries");
         } else {
-          // Merge short_epg + full_xmltv; full wins (mehr Daten / Korrektionen)
+          // Merge short_epg + full_xmltv; full wins (more data / corrections)
           const map = new Map();
-          // WICHTIG: Normalisiere Felder auf start_timestamp/stop_timestamp
+          // IMPORTANT: Normalize fields to start_timestamp/stop_timestamp
           const keyFor = e => `${e.start_timestamp || 0}|${e.stop_timestamp || 0}`;
           for (const entry of _epgEntries) {
-            // Stelle sicher, dass alle Einträge start_timestamp/stop_timestamp haben
+            // Ensure all entries have start_timestamp/stop_timestamp
             const normalized = {
               ...entry,
               start_timestamp: +entry.start_timestamp || +entry.start || 0,
@@ -3762,14 +3798,14 @@ async function loadEPG(streamId) {
               return false;
             });
             if (!filteredFull.length) {
-              //epgLog('[EPG] Kein Kanal-Match, verwende alle XMLTV-Einträge als Fallback');
+              //epgLog('[EPG] No channel match, use all XMLTV entries as fallback');
               filteredFull = fullEntries;
             }
           }
 
-          epgLog('[XMLTV]  gefiltert, ' + filteredFull.length +' zusätzliche Einträge gefunden für Kanal "' + maybeChannel + '"');
+          epgLog('[XMLTV] filtered, ' + filteredFull.length +' additional entries found for channel "' + maybeChannel + '"');
           for (const entry of filteredFull) {
-            // Normalisiere auch XMLTV-Einträge: stelle sicher, dass start_timestamp/stop_timestamp gesetzt sind
+            // Also normalize XMLTV entries: ensure start_timestamp/stop_timestamp are set
             const normalized = {
               ...entry,
               start_timestamp: +entry.start_timestamp || +entry.start || 0,
@@ -3797,7 +3833,6 @@ async function loadEPG(streamId) {
     })();
     
     startEPGTimer();
-    updateEpgOverlayVisibility();  // Zeige Overlay wenn UI ausgeblendet
     if (activeFound) {
       epgLog("[EPG] Rendering abgeschlossen");
     } else {
@@ -3813,8 +3848,8 @@ function renderEPGEntries(container) {
   const now = Date.now() / 1000;
   let activeFound = false;
   container.innerHTML = _epgEntries.map((e, idx) => {
-    // Dekodiere nur Base64-ähnliche Strings (API-EPG), XMLTV ist bereits Klartext
-    // Strikte Base64-Prüfung
+    // Decode only Base64-like strings (API-EPG), XMLTV is already plain text
+    // Strict Base64 validation
     let title = e.title || "";
     if (title && isBase64String(title)) {
       title = XtreamClient.decodeEPG(title);
@@ -3851,12 +3886,12 @@ function renderEPGEntries(container) {
   return activeFound;
 }
 
-// Alle 30s die aktive EPG-Zeile aktualisieren (ohne Neuladen)
-// und Senderlisten-Labels synchronisieren wenn aktiver Eintrag wechselt
+// Update active EPG line every 30s (without reloading)
+// and synchronize channel list labels when active entry changes
 function startEPGTimer() {
   stopEPGTimer();
   _epgTimer = setInterval(() => {
-    // EPG-Panel: aktive Zeile aktualisieren
+    // EPG panel: update active row
     const container = $("epg-content");
     if (container && _epgEntries.length) {
       const now = Date.now() / 1000;
@@ -3877,8 +3912,8 @@ function startEPGTimer() {
           if (isActive) activeTitleChanged = true;
         }
       });
-      // SCHRITT 4: Wenn sich der aktive Eintrag im EPG-Panel geändert hat,
-      // auch das Label des aktuell spielenden Kanals in der Liste aktualisieren
+      // STEP 4: If the active entry in the EPG panel changed,
+      // also update the label of the currently playing channel in the list
       if (activeTitleChanged && _epgChannelId && state.selCh) {
         const el = document.querySelector(`#ch-list .ch-item[data-stream-id="${state.selCh}"]`);
         if (el) {
@@ -3886,12 +3921,12 @@ function startEPGTimer() {
           if (ch && ch.epg_channel_id) {
             const entries = getEPGForChannel(ch.epg_channel_id);
             const now2 = Date.now() / 1000;
-            // BUGFIX: Verwende standardisierte Feldnamen start_timestamp/stop_timestamp
+            // BUGFIX: Use standardized field names start_timestamp/stop_timestamp
             const active = entries.find(e => now2 >= e.start_timestamp && now2 < e.stop_timestamp);
             if (active && active.title) {
               const label = el.querySelector(".ch-now");
               if (label) {
-                // Dekodiere nur wenn Base64-ähnlich (strikte Prüfung)
+                // Decode only if Base64-like (strict validation)
                 let title = active.title || "";
                 if (title && isBase64String(title)) {
                   title = XtreamClient.decodeEPG(title);
@@ -3901,14 +3936,16 @@ function startEPGTimer() {
             }
           }
         }
+        
+        // STEP 5: Auto-scroll EPG panel to newly active entry
+        // When the current EPG entry changes, scroll to it automatically
+        scrollToActiveEpgEntry();
       }
     }
-    // Senderliste: alle sichtbaren Labels auf aktuellen Stand bringen
+    // Channel list: bring all visible labels up to current status
     if (_epgStoreReady && state.mode === "live") {
       refreshAllChannelSubtitlesChunked(state.filtered);
     }
-    // Aktualisiere EPG-Overlay wenn sichtbar
-    updateEpgOverlay();
   }, 30000);
 }
 
@@ -3916,144 +3953,7 @@ function stopEPGTimer() {
   if (_epgTimer) { clearInterval(_epgTimer); _epgTimer = null; }
 }
 
-// ── EPG Overlay: zeigt aktuellen Sendeeintrag wenn UI ausgeblendet ──────────
 
-/**
- * Aktualisiert das EPG-Overlay mit dem aktuellen Sendeeintrag
- * Zeigt Overlay für 5 Sekunden, dann Auto-Hide
- */
-function updateEpgOverlay() {
-  const now = Date.now() / 1000;
-  const overlay = $("epg-overlay");
-  if (!overlay) return;
-
-  // Finde den aktuellen (aktiven) EPG-Eintrag
-  const activeEntry = _epgEntries.find(e => {
-    const start = +e.start_timestamp;
-    const stop = +e.stop_timestamp;
-    return now >= start && now < stop;
-  });
-
-  if (!activeEntry) {
-    // Kein EPG verfügbar - zeige Kanalnamen wenn verfügbar
-    if (state.selCh) {
-      const channel = state.channels?.find(ch => ch.stream_id === state.selCh);
-      if (channel) {
-        $("epg-overlay-time").textContent = state.mode === "radio" ? "♪ Radio" : "Live TV";
-        $("epg-overlay-title").textContent = channel.name || "–";
-        $("epg-overlay-desc").textContent = channel.epg_channel_id ? "Keine EPG-Daten" : "–";
-        return;
-      }
-    }
-    overlay.classList.add("hidden");
-    clearEpgOverlayHideTimer();
-    return;
-  }
-
-  // Dekodiere Titel und Beschreibung (wie in renderEPGEntries)
-  let title = activeEntry.title || "";
-  if (title && isBase64String(title)) {
-    title = XtreamClient.decodeEPG(title);
-  }
-  title = _decodeHtmlEntities(title);
-
-  let desc = activeEntry.description || "";
-  if (desc && isBase64String(desc)) {
-    desc = XtreamClient.decodeEPG(desc);
-  }
-  desc = _decodeHtmlEntities(desc);
-
-  // Formatiere Zeit
-  const startTs = +activeEntry.start_timestamp;
-  const endTs = +activeEntry.stop_timestamp;
-  const time = new Date(startTs * 1000).toLocaleTimeString("de-DE", { 
-    hour: "2-digit", minute: "2-digit" 
-  });
-  const endTime = new Date(endTs * 1000).toLocaleTimeString("de-DE", { 
-    hour: "2-digit", minute: "2-digit" 
-  });
-
-  // Aktualisiere Overlay
-  $("epg-overlay-time").textContent = `${time}–${endTime}`;
-  $("epg-overlay-title").textContent = title;
-  $("epg-overlay-desc").textContent = desc || "–";
-
-  // Zeige Overlay und starte Auto-Hide-Timer
-  if (overlay.classList.contains("hidden")) {
-    overlay.classList.remove("hidden");
-  }
-  scheduleEpgOverlayHide();
-}
-
-/**
- * Plant das Auto-Hide des EPG-Overlays nach 5 Sekunden
- */
-function scheduleEpgOverlayHide() {
-  clearEpgOverlayHideTimer();
-  _epgOverlayHideTimer = setTimeout(() => {
-    const overlay = $("epg-overlay");
-    if (overlay && !overlay.classList.contains("hidden")) {
-      overlay.classList.add("hidden");
-    }
-  }, 5000);  // 5 Sekunden
-}
-
-/**
- * Löscht den Auto-Hide-Timer
- */
-function clearEpgOverlayHideTimer() {
-  if (_epgOverlayHideTimer) {
-    clearTimeout(_epgOverlayHideTimer);
-    _epgOverlayHideTimer = null;
-  }
-}
-
-/**
- * Zeigt EPG-Overlay für 5 Sekunden bei Kanalwechsel
- * Ignoriert den normalen Sichtbarkeitsstatus (Info-Panel)
- */
-function showEpgOverlayForChannelSwitch() {
-  const overlay = $("epg-overlay");
-  if (!overlay) return;
-  
-  // Zeige Overlay IMMER bei Kanalwechsel (egal ob Info-Panel sichtbar ist)
-  overlay.classList.remove("hidden");
-  updateEpgOverlay();
-  
-  // Starte Auto-Hide Timer
-  scheduleEpgOverlayHide();
-}
-
-/**
- * Zeigt/Versteckt EPG-Overlay basierend auf UI-Zustand
- * Nur sichtbar wenn Info-Panel und Tab-Bar ausgeblendet sind
- * Nur für Live/Radio-Modi mit EPG-Daten
- */
-function updateEpgOverlayVisibility() {
-  const overlay = $("epg-overlay");
-  if (!overlay) return;
-
-  // Zeige Overlay nur wenn:
-  // - Info-Panel ausgeblendet ist (state.ui.info === false)
-  // - Tab-Bar ausgeblendet ist (panel-tab-bar hat hidden Klasse)
-  // - Live/Radio-Modus aktiv ist
-  // - EPG-Daten vorhanden sind
-  const infoPanelHidden = !state.ui.info;
-  const tabBarHidden = $("panel-tab-bar")?.classList.contains("hidden");
-  const isLiveOrRadio = ["live", "radio"].includes(state.mode);
-  const hasEPG = _epgEntries.length > 0;
-
-  const shouldShow = infoPanelHidden && tabBarHidden && isLiveOrRadio && hasEPG;
-
-  if (shouldShow) {
-    // Aktualisiere Inhalt und starte Auto-Hide-Timer
-    updateEpgOverlay();
-  } else {
-    // Verstecke Overlay und lösche Timer
-    overlay.classList.add("hidden");
-    clearEpgOverlayHideTimer();
-  }
-}
 
 // EPG Refresh Button
 $("btn-epg-refresh").addEventListener("click", () => {
@@ -4090,7 +3990,6 @@ async function loadVOD() {
   } finally {
     hideRenderOverlay();
     setActiveTabForMode("vod");
-    updateEpgOverlayVisibility();  // Verstecke Overlay für VOD
   }
 }
 
@@ -4389,7 +4288,6 @@ async function loadSeries() {
   } finally {
     hideRenderOverlay();
     setActiveTabForMode("series");
-    updateEpgOverlayVisibility();  // Verstecke Overlay für Serien
   }
 }
 
@@ -4580,7 +4478,6 @@ async function loadRadio() {
     renderCats(c.cats); renderRadioList(state.filtered, true);
     hideRenderOverlay();
     setActiveTabForMode("radio");
-    updateEpgOverlayVisibility();  // Aktualisiere Overlay-Sichtbarkeit
     return;
   }
   $("cat-list").innerHTML='<div class="cat-item" style="color:var(--text2)">Lädt…</div>';
@@ -4615,7 +4512,6 @@ async function loadRadio() {
 } finally {
   hideRenderOverlay();
   setActiveTabForMode("radio");
-  updateEpgOverlayVisibility();  // Aktualisiere Overlay-Sichtbarkeit
 }
 }
 
@@ -4671,7 +4567,6 @@ async function selectRadio(ch) {
   state.lastPlayInfo = { url, title: ch.name };
   epgLog("[SELECT] radio: " + ch.name);
   queuePlay(url, ch.name);
-  showEpgOverlayForChannelSwitch();  // Zeige Overlay für 5 Sekunden bei Kanalwechsel
 }
 
 // ── Search ────────────────────────────────────────────────────────────────────

@@ -109,10 +109,10 @@ function saveWindowState(state: WindowState) {
   }
 }
 
-// ─── Window Bounds Validator (für Multi-Monitor und Off-Screen Recovery) ────
+// ─── Window Bounds Validator (for Multi-Monitor and Off-Screen Recovery) ────
 //
-// Ensures, dass gespeicherte Fensterpositionen noch gültig sind.
-// Falls Monitor entfernt wurde oder Position außerhalb liegt → primary display.
+// Ensures that saved window positions are still valid.
+// If monitor was removed or position is outside → primary display.
 
 function validateAndCorrectWindowBounds(state: WindowState): WindowState {
   if (!state.width || !state.height || state.x === undefined || state.y === undefined) {
@@ -197,7 +197,7 @@ class MpvManager {
   private lastPlayUrl: string | null = null;
   private lastPlayTitle: string = "";
   private _playing = false;   // Guard: verhindert doppelten play()-Aufruf
-  private _mpvHidden = false; // true wenn mpv nach stopStream ausgeblendet ist
+  private _mpvHidden = false; // true if mpv is hidden after stopStream
   private _quitting = false;  // true während quit() läuft → kein Auto-Restart
   private parentCheckInterval: ReturnType<typeof setInterval> | null = null;
   private electronHwndCache: string | null = null;
@@ -217,6 +217,8 @@ class MpvManager {
   }
   
   private moveTimer: ReturnType<typeof setTimeout> | null = null;
+  private embedFailureCount = 0;      // Counter for failed embedMpv attempts (Safeguard against infinite loops)
+  private readonly MAX_EMBED_FAILURES = 3;  // Max. 3 failed attempts before we give up
 
   private applyBounds() {
     if (!this.mpvHwnd) return;
@@ -230,7 +232,7 @@ class MpvManager {
     }, 10);
   }
 
-  // ── Cancellable sleep (bricht sofort ab wenn initAbort signalisiert) ─────
+  // ── Cancellable sleep (aborts immediately if initAbort is signaled) ─────
 
   private sleep(ms: number): Promise<void> {
     return new Promise((resolve) => {
@@ -305,19 +307,19 @@ class MpvManager {
       ` [WD]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 0, 0, [WD]::SWP_NOMOVE -bor [WD]::SWP_NOSIZE -bor [WD]::SWP_NOZORDER -bor [WD]::SWP_FRAMECHANGED -bor [WD]::SWP_NOOWNERZORDER) | Out-Null`,
     ], "xs_window_decor.ps1", 2000);
     
-    // KRITISCH: Nach Dekoration-Wechsel mpv-Grenzen neu berechnen
-    // Die Titelleistenhöhe hat sich geändert → Viewport muss angepasst werden
-    // Dies ist notwendig für Konsistenz mit renderer.js sendBounds() Logic
+    // CRITICAL: After decoration change, recalculate mpv boundaries
+    // Title bar height has changed → Viewport must be adjusted
+    // This is necessary for consistency with renderer.js sendBounds() logic
     setTimeout(() => {
       this.applyBounds();
     }, 50);
   }
 
-  // ── mpv HWND via PowerShell EnumWindows suchen ────────────────────────────
+  // ── Find mpv HWND via PowerShell EnumWindows ────────────────────────────
 
   private findMpvHwnd(pid: number): string | null {
-    // Nur Fenster akzeptieren die zum gestarteten mpv-Prozess gehören (exakte PID).
-    // Kein Title-Matching — verhindert dass Browser/andere Fenster eingebettet werden.
+    // Only accept windows that belong to the started mpv process (exact PID).
+    // No title-matching — prevents browser/other windows from being embedded.
     const out = runPs([
       "Add-Type -Language CSharp -TypeDefinition @'",
       "using System;",
@@ -331,14 +333,14 @@ class MpvManager {
       "  [DllImport(\"user32.dll\")] public static extern int GetClassName(IntPtr h, StringBuilder s, int m);",
       "}",
       "'@",
-      // Alle mpv.exe PIDs sammeln (WinGet-Shim hat andere PID als der Spawn)
+      // Collect all mpv.exe PIDs (WinGet-Shim has different PID than spawn)
       `$mpvPids = @(${pid}) + @(Get-Process -Name mpv -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)`,
       "$result = 0",
       "$cb = [WF+EP]{ param($h,$l)",
       "  if ([WF]::IsWindowVisible($h)) {",
       "    $p=[uint32]0; [WF]::GetWindowThreadProcessId($h,[ref]$p)|Out-Null",
       "    if ($script:mpvPids -contains [int]$p) {",
-      // Klasse prüfen: mpv nutzt eine eigene Fensterklasse, nie "Chrome_WidgetWin"
+      // Check class: mpv uses its own window class, never "Chrome_WidgetWin"
       "      $cls=New-Object System.Text.StringBuilder(256)",
       "      [WF]::GetClassName($h,$cls,256)|Out-Null",
       "      $cn=$cls.ToString()",
@@ -501,7 +503,7 @@ class MpvManager {
       if (!this.mpvHwnd || !(this.process?.pid || this.existingPid)) return;
       const electronHwnd = this.getElectronHwnd();
       if (!electronHwnd) return;
-      // Prüfen ob mpv noch Child des Electron-Fensters ist
+      // Check if mpv is still a child of the Electron window
       try {
         const out = runPs([
           "Add-Type -Language CSharp -TypeDefinition @'",
@@ -512,7 +514,7 @@ class MpvManager {
         ], "xs_pchk.ps1", 2000);
         const parentHwnd = out.trim().split("\n").pop()?.trim();
         if (parentHwnd && parentHwnd !== "0" && parentHwnd !== electronHwnd) {
-          console.log("[EMBED] Parent verloren! Re-embed…");
+          console.log("[EMBED] Parent lost! Re-embed…");
           this.doSetParent(this.mpvHwnd, electronHwnd);
           this.doMoveWindow(this.mpvHwnd);
         }
@@ -530,7 +532,7 @@ class MpvManager {
     console.log("[EMBED] Start, PID=" + pid);
 
     const electronHwnd = this.getElectronHwnd();
-    if (!electronHwnd) { console.log("[EMBED] Kein Electron HWND"); return; }
+    if (!electronHwnd) { console.log("[EMBED] No Electron HWND"); return; }
     console.log("[EMBED] Electron HWND: " + electronHwnd);
 
     let mpvHwnd: string | null = null;
@@ -543,11 +545,118 @@ class MpvManager {
     }
 
     if (!mpvHwnd) {
-      console.error("[EMBED] KRITISCH: mpv-Fenster nicht gefunden nach 5 Sekunden Suche — embedMpv fehlgeschlagen!");
-      console.error("[EMBED] mpv-Prozess mit PID " + pid + " läuft möglicherweise noch, wurde aber nicht eingebettet");
-      // WICHTIG: this.mpvHwnd bleibt null — showMpv() wird versuchen, das HWND später zu reparieren
+      console.error("[EMBED] CRITICAL: mpv window not found after 5 seconds search — embedMpv failed!");
+      console.error("[EMBED] mpv process with PID " + pid + " may still be running but was not embedded");
+      
+      // ── ERROR HANDLING: Cleanup & Restart with Safeguard ──────────────────
+      // This is a critical situation: mpv is running but not embedded.
+      // The window might be visible outside the embedding area.
+      // We must clean up completely and start a fresh init.
+      
+      this.embedFailureCount++;
+      console.error("[EMBED] Failure count: " + this.embedFailureCount + "/" + this.MAX_EMBED_FAILURES);
+      
+      // Safeguard: Give up after MAX_EMBED_FAILURES attempts (prevents infinite loops)
+      if (this.embedFailureCount >= this.MAX_EMBED_FAILURES) {
+        console.error("[EMBED] ✗ FATAL: Max embed failures (" + this.MAX_EMBED_FAILURES + ") reached — giving up!");
+        console.error("[EMBED] mpv process will be terminated but re-init will not be attempted");
+        console.error("[EMBED] User should restart the app");
+        
+        // Cleanup trotzdem durchführen
+        try {
+          if (this.process?.pid) {
+            execSync("taskkill /PID " + this.process.pid + " /F /T", { 
+              windowsHide: true, 
+              timeout: 3000, 
+              stdio: "ignore" 
+            } as any);
+          }
+          execSync("taskkill /IM mpv.exe /F /T", { 
+            windowsHide: true, 
+            timeout: 3000, 
+            stdio: "ignore" 
+          } as any);
+        } catch (err) {
+          console.warn("[EMBED] taskkill failed:", err instanceof Error ? err.message : String(err));
+        }
+        
+        this.process = null;
+        this.existingPid = null;
+        this.mpvHwnd = null;
+        this.embedded = false;
+        this._playing = false;
+        return;
+      }
+      
+      try {
+        // 1. Try to gracefully shutdown mpv process via IPC
+        console.log("[EMBED] Attempting graceful shutdown via IPC...");
+        this.sendIpc({ command: ["quit"] });
+      } catch (err) {
+        console.warn("[EMBED] IPC shutdown attempt failed:", err instanceof Error ? err.message : String(err));
+      }
+      
+      // 2. Reset state — mark as not embedded
+      this.mpvHwnd = null;
+      this.embedded = false;
+      this.stopParentCheck();
+      
+      // 3. Wait briefly, then force kill if IPC didn't work
+      await this.sleep(500);
+      
+      try {
+        // Kill specific PID (our instance)
+        if (this.process?.pid) {
+          console.log("[EMBED] Force-killing mpv process PID=" + this.process.pid);
+          execSync("taskkill /PID " + this.process.pid + " /F /T", { 
+            windowsHide: true, 
+            timeout: 3000, 
+            stdio: "ignore" 
+          } as any);
+        }
+        // Additionally: Kill ALL mpv.exe processes (guard against orphaned processes)
+        // This is aggressive but necessary on embedding failure
+        console.log("[EMBED] Force-killing all remaining mpv.exe processes");
+        execSync("taskkill /IM mpv.exe /F /T", { 
+          windowsHide: true, 
+          timeout: 3000, 
+          stdio: "ignore" 
+        } as any);
+      } catch (err) {
+        console.warn("[EMBED] taskkill failed:", err instanceof Error ? err.message : String(err));
+      }
+      
+      // 4. State vollständig bereinigen
+      this.process = null;
+      this.existingPid = null;
+      this.mpvHwnd = null;
+      this.embedded = false;
+      this._playing = false;
+      this._mpvHidden = false;
+      this.electronHwndCache = null;
+      this.lastAppliedBounds = null;
+      
+      // 5. Start recovery re-init after brief delay
+      console.log("[EMBED] Starting recovery re-init (attempt " + this.embedFailureCount + "/" + this.MAX_EMBED_FAILURES + ") in 1 second...");
+      await this.sleep(1000);
+      
+      if (this.initAbort?.signal.aborted) {
+        console.log("[EMBED] Re-init aborted (initAbort signal)");
+        return;
+      }
+      
+      console.log("[EMBED] Attempting recovery re-init...");
+      try {
+        await this.init();
+        console.log("[EMBED] ✓ Recovery re-init successful");
+      } catch (err) {
+        console.error("[EMBED] ✗ Recovery re-init failed:", err instanceof Error ? err.message : String(err));
+      }
       return;
     }
+    
+    // ── Successful Embedding: Reset counter ──────────────────────────
+    this.embedFailureCount = 0;
 
     this.mpvHwnd = mpvHwnd;
     const attachedPid = this.process?.pid ?? this.existingPid;
@@ -568,12 +677,12 @@ class MpvManager {
         `[SW]::ShowWindow([IntPtr]${mpvHwnd}, 8) | Out-Null`,
       ], "xs_show.ps1", 2000);
       
-      // ── KRITISCH: Setze mpv-Fenster HINTER alle anderen (HWND_BOTTOM = -1) ──
-      // Nach ShowWindow wird die Z-Order neu berechnet — wir müssen das korrigieren,
-      // damit HTML-UI (insbesondere #epg-overlay) über mpv liegt
+      // ── CRITICAL: Place mpv window BEHIND all others (HWND_BOTTOM = -1) ──
+      // After ShowWindow the Z-Order is recalculated — we must fix this,
+      // so that HTML-UI (especially #epg-overlay) sits above mpv
       await this.sleep(100);
       
-      // Z-Order Fix mehrfach aufrufen um sicherzustellen dass es funktioniert
+      // Call Z-Order fix multiple times to ensure it works
       for (let i = 0; i < 3; i++) {
         runPs([
           "Add-Type -Language CSharp -TypeDefinition @'",
@@ -592,15 +701,15 @@ class MpvManager {
       }
       this.embedded = true;
       this.startParentCheck();
-      console.log("[EMBED] ✓ Fenster erfolgreich eingebettet (HWND=" + mpvHwnd + ") - Z-Order korrigiert");
+      console.log("[EMBED] ✓ Window successfully embedded (HWND=" + mpvHwnd + ") - Z-Order corrected");
 
-      // ── Resize-Bounce: Electron-Fenster um 1px vergrößern und zurück ──
-      // Dies triggert ein natives WM_SIZE-Event das Windows an alle
-      // Child-Windows propagiert und das Re-Layout erzwingt.
-      // Das ist exakt derselbe OS-Pfad wie bei manuellem Resize.
+      // ── Resize-Bounce: Enlarge Electron window by 1px and back ──
+      // This triggers a native WM_SIZE event that Windows propagates to all
+      // child windows and forces re-layout.
+      // This is exactly the same OS code path as manual resize.
       if (this.win && !this.win.isDestroyed()) {
         const bounds = this.win.getBounds();
-        console.log("[EMBED] Resize-Bounce triggern");
+        console.log("[EMBED] Triggering Resize-Bounce");
         this.win.setBounds({ ...bounds, width: bounds.width + 1 });
         setTimeout(() => {
           if (this.win && !this.win.isDestroyed()) {
@@ -618,6 +727,9 @@ class MpvManager {
     console.log("[MPV] init: starting");
     if (this.initAbort) this.initAbort.abort();
     this.initAbort = new AbortController();
+    
+    // Reset Embed-Failure-Counter für neuen Init-Versuch
+    this.embedFailureCount = 0;
 
     const existingPid = await this.findExistingMpvPid();
     if (existingPid) {
@@ -677,9 +789,10 @@ class MpvManager {
         // nicht durch den Dedup-Guard blockiert wird.
         const httpErrorMatch = m.match(/HTTP\s+error\s+(\d{3})|http\s+\d{3}|Failed to open|No stream found/i);
         if (httpErrorMatch) {
-          console.log("[MPV] HTTP-Fehler erkannt:", m.trim());
+          const maskedMessage = maskSensitiveData(m.trim());
+          console.log("[MPV] HTTP-Fehler erkannt:", maskedMessage);
           this._playing = false;
-          this.emit("mpv:error", { message: "Stream-Fehler: " + m.trim().split("\n")[0] });
+          this.emit("mpv:error", { message: "Stream-Fehler: " + maskSensitiveData(m.trim().split("\n")[0]) });
         }
 
         // Auto-Restart bei "Stream ends prematurely"
@@ -694,48 +807,48 @@ class MpvManager {
           }, 1000);
         }
 
-        // mpv stderr → an Renderer für mpv-Log Panel
-        this.emit("mpv:stderr", m);
+        // mpv stderr → an Renderer für mpv-Log Panel (maskiere sensitive Daten)
+        this.emit("mpv:stderr", maskSensitiveData(m));
       } catch {}
     });
-    proc.stdout?.on("data", (d: Buffer) => { try { this.emit("mpv:stderr", d.toString()); } catch {} });
+    proc.stdout?.on("data", (d: Buffer) => { try { this.emit("mpv:stderr", maskSensitiveData(d.toString())); } catch {} });
     proc.on("exit", (code) => {
       try {
-        console.log("[MPV] Beendet (" + code + ")");
-        // Nur State der gestorbenen Instanz räumen — kein globales Reset.
-        // Wenn mpv unerwartet stirbt, versuchen wir einmalig einen Neustart.
-        // Keinen neuen Spawn hier direkt auslösen (verhindert Endlosschleife),
-        // stattdessen State bereinigen damit der nächste play()-Aufruf
-        // eine saubere init() auslöst.
+        console.log("[MPV] Terminated (" + code + ")");
+        // Only clean up state of the dead instance — no global reset.
+        // If mpv unexpectedly dies, we try a single restart.
+        // Don't trigger a new spawn here directly (prevents infinite loop),
+        // instead clean up state so the next play() call
+        // triggers a fresh init().
         const wasPlaying = this._playing;
         const wasOwnProcess = !this.existingPid && !this._quitting;
         this.process = null;
         this.mpvHwnd = null;
         this.embedded = false;
         this._playing = false;
-        // WICHTIG: _mpvHidden NICHT zurücksetzen! Wenn mpv abstürzt, sollte Renderer-Overlay-State beibehalten werden
-        // _mpvHidden wird nur durch explicite showMpv()/stopStream() Aufrufe geändert
+        // IMPORTANT: Don't reset _mpvHidden! If mpv crashes, the renderer overlay state should be preserved
+        // _mpvHidden is only changed by explicit showMpv()/stopStream() calls
         this.electronHwndCache = null;
         this.stopParentCheck();
         this.emit("mpv:stopped", { code });
-        // Automatischer Neustart nur wenn mpv unerwartet abbrach,
-        // wir die Instanz selbst gestartet haben und quit() nicht läuft.
+        // Auto-restart only if mpv unexpectedly crashed,
+        // we started the instance ourselves, and quit() isn't running.
         if (wasPlaying && wasOwnProcess) {
-          console.log("[MPV] Unerwarteter Exit während Wiedergabe — starte mpv neu");
+          console.log("[MPV] Unexpected exit during playback — restarting mpv");
           setTimeout(() => this.init().then(() => {
             if (this.lastPlayUrl) {
               this.sleep(200).then(() => {
                 this.sendIpc({ command: ["loadfile", this.lastPlayUrl, "replace"] });
                 this._playing = true;
-                this.emit("mpv:playing", { url: this.lastPlayUrl, title: this.lastPlayTitle });
+                this.emit("mpv:playing", { url: maskSensitiveData(this.lastPlayUrl), title: this.lastPlayTitle });
               });
             }
-          }).catch(e => console.warn("[MPV] Neustart nach Exit fehlgeschlagen:", e)), 500);
+          }).catch(e => console.warn("[MPV] Restart after exit failed:", e)), 500);
         }
       } catch {}
     });
     proc.on("error", (e: any) => {
-      try { this.emit("mpv:error", { message: e.code === "ENOENT" ? "mpv nicht gefunden: " + bin : e.message }); } catch {}
+      try { this.emit("mpv:error", { message: e.code === "ENOENT" ? "mpv not found: " + bin : e.message }); } catch {}
     });
 
     if (proc.pid) await this.embedMpv(proc.pid);
@@ -764,36 +877,36 @@ class MpvManager {
   // ── Play: Stream per IPC loadfile wechseln (kein Neustart!) ───────────────
 
   async play(url: string, title: string = ""): Promise<void> {
-    // Dedup: wenn exakt derselbe URL schon aktiv abgespielt wird, ignorieren.
-    // _playing wird bei HTTP-Fehler zurückgesetzt → kein ewiger Deadlock.
+    // Dedup: if the exact same URL is already playing, ignore it.
+    // _playing is reset on HTTP error → no eternal deadlock.
     if (this._playing && url === this.lastPlayUrl) {
       console.log("[MPV] play: SKIP (already playing same URL)");
       return;
     }
     this.lastPlayUrl = url;
     this.lastPlayTitle = title;
-    // _playing auf false setzen bis loadfile bestätigt ist, damit ein
-    // Folgeaufruf für dieselbe URL nicht geblockt wird (z.B. nach Fehler).
+    // Set _playing to false until loadfile is confirmed, so that
+    // a follow-up call for the same URL is not blocked (e.g. after error).
     this._playing = false;
     console.log("[MPV] play:", url);
 
-    // mpv-Prozess fehlt komplett → frisch initialisieren
+    // mpv process missing completely → initialize fresh
     if (!this.process && !this.existingPid) {
-      console.log("[MPV] play: kein Prozess — initialisiere…");
+      console.log("[MPV] play: no process — initializing…");
       await this.init();
       await this.sleep(200);
     }
 
-    // Prozess läuft, aber IPC-Socket noch nicht erreichbar → kurz warten
+    // Process is running but IPC socket not reachable yet → wait briefly
     if (this.process || this.existingPid) {
       const ipcOk = await this.isIpcAvailable(300);
       if (!ipcOk) {
-        console.log("[MPV] play: IPC noch nicht bereit, warte 300 ms…");
+        console.log("[MPV] play: IPC not ready yet, waiting 300ms…");
         await this.sleep(300);
       }
     }
 
-    // HWND vorhanden aber embed verloren → re-embed (z.B. nach OS-Fenster-Move)
+    // HWND present but embed lost → re-embed (e.g. after OS window move)
     if (this.mpvHwnd && !this.embedded) {
       console.log("[MPV] play: re-embed needed");
       const electronHwnd = this.getElectronHwnd();
@@ -804,7 +917,7 @@ class MpvManager {
       }
     }
 
-    // mpv nach stopStream wieder sichtbar machen
+    // Make mpv visible again after stopStream
     if (this._mpvHidden && this.embedded) {
       console.log(`[MPV] play: _mpvHidden was TRUE, calling showMpv() to restore mpv visibility`);
       this.showMpv();
@@ -815,7 +928,7 @@ class MpvManager {
 
     this._playing = true;
     this.sendIpc({ command: ["loadfile", url, "replace"] });
-    this.emit("mpv:playing", { url, title });
+    this.emit("mpv:playing", { url: maskSensitiveData(url), title });
   }
 
   // ── Replay: letzten Stream erneut abspielen ───────────────────────────────
@@ -1033,6 +1146,72 @@ const _originalMainLog = console.log.bind(console);
 const _originalMainWarn = console.warn.bind(console);
 const _originalMainError = console.error.bind(console);
 
+// ── Sensible Daten maskieren (Passwörter, Token, Secrets) ──────────────────
+function maskSensitiveData(data: any): any {
+  if (!data) return data;
+  
+  if (typeof data === "string") {
+    let masked = data;
+    
+    // 1. Maskiere Basic-Auth URLs (user:pass@host) - MUSS ZUERST KOMMEN!
+    // Pattern: http(s):// → benutzername : passwort @ host
+    masked = masked.replace(/(https?:\/\/)([^:/@]+):([^@\/]+)@/g, "$1$2:*****@");
+    
+    // 2. Maskiere Passwörter in Query-Parametern (password=, pass=, pwd=)
+    masked = masked.replace(/([?&])(password|pass|pwd)=([^&\s]*)/gi, "$1$2=*****");
+    
+    // 3. Maskiere Username/User in Query-Parametern
+    masked = masked.replace(/([?&])(username|user)=([^&\s]*)/gi, "$1$2=*****");
+    
+    // 4. Maskiere Tokens/Keys/Secrets/Auth in Query-Parametern
+    masked = masked.replace(/([?&])(token|auth|secret|apikey|key|m3u8_token)=([^&\s]*)/gi, "$1$2=*****");
+    
+    // 5. Maskiere Passwörter in JSON-ähnlichen Strings (password: value, pass: value, etc.)
+    masked = masked.replace(/(password|pass|pwd)[\s]*[:=][\s]*["']([^"']*?)["']/gi, '$1: "*****"');
+    
+    // 6. Maskiere Passwörter ohne Anführungszeichen in JSON
+    masked = masked.replace(/(password|pass|pwd)[\s]*[:=][\s]*([^,}\s]+)/gi, '$1: "*****"');
+    
+    // 7. Maskiere Authorization-Header (Basic XXXX, Bearer XXXX)
+    masked = masked.replace(/(Authorization|Authorization:)\s+(Basic|Bearer)\s+\S+/gi, '$1 $2 *****');
+    
+    // 8. Maskiere M3U8 Parameter die verbreitet sind
+    masked = masked.replace(/(?:(?:http|https):\/\/)([^:/@]+):([^@\/]+)@/gi, (match, user) => {
+      return match.replace(/([^:]+):[^@]+@/, '$1:*****@');
+    });
+    
+    // 9. Maskiere M3U8-Stream-URLs mit Pattern /username/password/streamid
+    // Beispiel: http://ip.sltv.be:8080/stinger2k0/bit6o747z8/173450
+    // Wird zu: http://ip.sltv.be:8080/stinger2k0/*****/173450
+    masked = masked.replace(/(https?:\/\/[^\/:]+(?::\d+)?\/[^\/]+\/)([^\/\s]+)(\/)(?=\d)/gi, "$1*****$3");
+    
+    return masked;
+  }
+  
+  if (typeof data === "object") {
+    const masked = Array.isArray(data) ? [...data] : { ...data };
+    for (const key in masked) {
+      const lowerKey = key.toLowerCase();
+      // Maskiere sensitive Keys
+      if (lowerKey.includes("password") || 
+          lowerKey.includes("token") || 
+          lowerKey.includes("auth") ||
+          lowerKey.includes("secret") ||
+          lowerKey.includes("pass") ||
+          lowerKey.includes("key") ||
+          lowerKey.includes("m3u8") ||
+          lowerKey.includes("apikey") ||
+          lowerKey.includes("username") ||
+          lowerKey.includes("user")) {
+        masked[key] = "*****";
+      }
+    }
+    return masked;
+  }
+  
+  return data;
+}
+
 function getCallerName(): string | null {
   const stack = new Error().stack;
   if (!stack) return null;
@@ -1061,7 +1240,15 @@ function sendMainDebug(message: string) {
 }
 
 function _mainConsoleOutput(level: string, args: any[]) {
-  const text = args.map(a => typeof a === "object" ? JSON.stringify(a) : String(a)).join(" ");
+  // Maskiere sensitive Daten vor dem Logging
+  const maskedArgs = args.map(a => {
+    if (typeof a === "object") {
+      const masked = maskSensitiveData(a);
+      return JSON.stringify(masked);
+    }
+    return maskSensitiveData(String(a));
+  });
+  const text = maskedArgs.join(" ");
   const caller = getCallerName();
   const message = caller ? `${text} [${caller}]` : text;
   if (level === "log") _originalMainLog(message);
@@ -1175,7 +1362,7 @@ function createWindow() {
   console.log(`[WINDOW-CREATE] Final bounds: (${finalBounds.x}, ${finalBounds.y}) ${finalBounds.width}x${finalBounds.height}`);
 }
 
-// ─── Dependency Checker: mpv & ffmpeg prüfen/installieren ───────────────────
+// ─── Dependency Checker: check/install mpv & ffmpeg ───────────────────
 
 async function checkDependencies(): Promise<void> {
   const isWin = process.platform === "win32";
@@ -1195,28 +1382,28 @@ async function checkDependencies(): Promise<void> {
     ffmpegOk = true;
   } catch {}
 
-  console.log("[DEPS] mpv:", mpvOk ? "OK" : "FEHLT", "| ffmpeg:", ffmpegOk ? "OK" : "FEHLT");
+  console.log("[DEPS] mpv:", mpvOk ? "OK" : "MISSING", "| ffmpeg:", ffmpegOk ? "OK" : "MISSING");
 
   if (mpvOk && ffmpegOk) return;
 
-  // Auf Windows: winget verwenden falls verfügbar
+  // On Windows: use winget if available
   if (isWin) {
     let hasWinget = false;
     try { execSync("winget --version", { encoding: "utf8", timeout: 3000, windowsHide: true }); hasWinget = true; } catch {}
 
     if (hasWinget) {
       if (!mpvOk) {
-        console.log("[DEPS] Installiere mpv via winget…");
-        try { execSync("winget install --id=shinchiro.mpv -e --accept-source-agreements --accept-package-agreements", { timeout: 120000, windowsHide: true, stdio: "inherit" }); } catch (e) { console.log("[DEPS] mpv Install Fehler:", e); }
+        console.log("[DEPS] Installing mpv via winget…");
+        try { execSync("winget install --id=shinchiro.mpv -e --accept-source-agreements --accept-package-agreements", { timeout: 120000, windowsHide: true, stdio: "inherit" }); } catch (e) { console.log("[DEPS] mpv install error:", e); }
       }
       if (!ffmpegOk) {
-        console.log("[DEPS] Installiere ffmpeg via winget…");
-        try { execSync("winget install --id=Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements", { timeout: 120000, windowsHide: true, stdio: "inherit" }); } catch (e) { console.log("[DEPS] ffmpeg Install Fehler:", e); }
+        console.log("[DEPS] Installing ffmpeg via winget…");
+        try { execSync("winget install --id=Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements", { timeout: 120000, windowsHide: true, stdio: "inherit" }); } catch (e) { console.log("[DEPS] ffmpeg install error:", e); }
       }
-      // Cache invalidieren damit neuer Pfad gefunden wird
+      // Invalidate cache so new path is found
       mpvBinCache = null;
     } else {
-      console.log("[DEPS] winget nicht verfügbar. Bitte mpv und ffmpeg manuell installieren:");
+      console.log("[DEPS] winget not available. Please install mpv and ffmpeg manually:");
       console.log("[DEPS]   mpv:    https://mpv.io/installation/");
       console.log("[DEPS]   ffmpeg: https://ffmpeg.org/download.html");
     }

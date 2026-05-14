@@ -1,0 +1,152 @@
+<Window x:Class="HwndMonitor.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="HWND Window Monitor" Height="700" Width="1000" WindowStartupLocation="CenterScreen">
+    <Grid Background="#F5F5F5">
+        <StackPanel Margin="15">
+            <!-- Title -->
+            <TextBlock Text="HWND Window Monitor" FontSize="24" FontWeight="Bold" Foreground="#333" Margin="0,0,0,15"/>
+
+            <!-- Input Section -->
+            <GroupBox Header="Monitoring Input" Padding="15" Margin="0,0,0,15" Background="White">
+                <StackPanel>
+                    <!-- HWND Input -->
+                    <StackPanel Margin="0,0,0,12">
+                        <TextBlock Text="Window Handle (HWND) in Hex" FontWeight="Bold" Margin="0,0,0,5"/>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Command="{Binding StartMonitoringByHwndCommand}" 
+                                    Content="Monitor" Width="100" Margin="10,0,0,0" 
+                                    Background="#007ACC" Foreground="White" FontWeight="Bold" Cursor="Hand"/>
+                            <TextBox Text="{Binding HWndInput, UpdateSourceTrigger=PropertyChanged}" 
+                                     Padding="8" Height="35" VerticalContentAlignment="Center" 
+                                     Foreground="#333" Background="White" BorderThickness="1" BorderBrush="#CCC"/>
+                        </DockPanel>
+                        <TextBlock Text="Example: 0x12AB34 (use hexadecimal format)" Foreground="#666" FontSize="11" Margin="0,5,0,0"/>
+                    </StackPanel>
+
+                    <!-- Separator -->
+                    <Border Height="1" Background="#DDD" Margin="0,10"/>
+
+                    <!-- Executable Input -->
+                    <StackPanel Margin="0,12,0,0">
+                        <TextBlock Text="Executable Name/Path" FontWeight="Bold" Margin="0,0,0,5"/>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Command="{Binding StartMonitoringByExecutableCommand}" 
+                                    Content="Monitor" Width="100" Margin="10,0,0,0" 
+                                    Background="#007ACC" Foreground="White" FontWeight="Bold" Cursor="Hand"/>
+                            <TextBox Text="{Binding ExecutableInput, UpdateSourceTrigger=PropertyChanged}" 
+                                     Padding="8" Height="35" VerticalContentAlignment="Center" 
+                                     Foreground="#333" Background="White" BorderThickness="1" BorderBrush="#CCC"/>
+                        </DockPanel>
+                    </StackPanel>
+
+                    <!-- Monitoring Interval -->
+                    <StackPanel Margin="0,12,0,0">
+                        <TextBlock Text="Monitoring Interval (ms)" FontWeight="Bold" Margin="0,0,0,5"/>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" Text="(1000 = 1 sec)" VerticalAlignment="Center" Margin="10,0" Foreground="#666"/>
+                            <TextBox Text="{Binding MonitoringInterval, UpdateSourceTrigger=PropertyChanged}" 
+                                     Padding="8" Height="35" VerticalContentAlignment="Center" 
+                                     Foreground="#333" Background="White" BorderThickness="1" BorderBrush="#CCC"/>
+                        </DockPanel>
+                    </StackPanel>
+
+                    <!-- Control Buttons -->
+                    <StackPanel Orientation="Horizontal" Margin="0,15,0,0">
+                        <Button Command="{Binding StopMonitoringCommand}" 
+                                Content="Stop Monitoring" 
+                                Background="#D32F2F" Foreground="White" FontWeight="Bold" 
+                                Padding="12,8" Cursor="Hand"/>
+                        <Button Command="{Binding ClearCommand}" 
+                                Content="Clear All" 
+                                Background="#666" Foreground="White" FontWeight="Bold" 
+                                Padding="12,8" Cursor="Hand" Margin="10,0,0,0"/>
+                    </StackPanel>
+                </StackPanel>
+            </GroupBox>
+
+            <!-- Status Section -->
+            <GroupBox Header="Status" Padding="15" Margin="0,0,0,15" Background="White">
+                <StackPanel>
+                    <TextBlock Text="{Binding StatusMessage}" Foreground="#333" TextWrapping="Wrap" MinHeight="30" VerticalAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <Ellipse Width="12" Height="12" Fill="{Binding IsMonitoring, Converter={StaticResource BoolToColorConverter}}" />
+                        <TextBlock Text="{Binding IsMonitoring, StringFormat='Monitoring: {0}'}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </StackPanel>
+            </GroupBox>
+
+            <!-- Current Window Info Section -->
+            <GroupBox Header="Current Window Information" Padding="15" Margin="0,0,0,15" Background="White">
+                <StackPanel>
+                    <TextBlock Text="{Binding CurrentWindowInfo, StringFormat='HWND: 0x{0:X8}'}" FontWeight="Bold" Margin="0,0,0,5"/>
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,5">
+                            <TextBlock Text="Title:" FontWeight="Bold" Width="120"/>
+                            <TextBlock Text="{Binding CurrentWindowInfo.WindowTitle}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        
+                        <StackPanel Orientation="Horizontal" Margin="0,5">
+                            <TextBlock Text="Process ID:" FontWeight="Bold" Width="120"/>
+                            <TextBlock Text="{Binding CurrentWindowInfo.ProcessId}"/>
+                        </StackPanel>
+                        
+                        <StackPanel Orientation="Horizontal" Margin="0,5">
+                            <TextBlock Text="Process Name:" FontWeight="Bold" Width="120"/>
+                            <TextBlock Text="{Binding CurrentWindowInfo.ProcessName}"/>
+                        </StackPanel>
+                        
+                        <StackPanel Orientation="Horizontal" Margin="0,5">
+                            <TextBlock Text="Process Path:" FontWeight="Bold" Width="120"/>
+                            <TextBlock Text="{Binding CurrentWindowInfo.ProcessPath}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        
+                        <StackPanel Orientation="Horizontal" Margin="0,5">
+                            <TextBlock Text="Valid:" FontWeight="Bold" Width="120"/>
+                            <TextBlock Text="{Binding CurrentWindowInfo.IsWindowValid}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </GroupBox>
+
+            <!-- Process Instances Section -->
+            <GroupBox Header="Running Instances" Padding="15" Background="White">
+                <ScrollViewer MaxHeight="300">
+                    <ItemsControl ItemsSource="{Binding ProcessInstances}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderThickness="1" BorderBrush="#DDD" Padding="10" Margin="0,0,0,10" Background="#F9F9F9">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding ProcessName, StringFormat='Process: {0}'}" FontWeight="Bold" Foreground="#007ACC"/>
+                                        <TextBlock Margin="0,2,0,0">
+                                            <Run Text="PID: "/><Run Text="{Binding ProcessId}"/>
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding ProcessPath}" Foreground="#666" Margin="0,5,0,0" TextWrapping="Wrap" FontSize="11"/>
+                                        
+                                        <!-- Windows -->
+                                        <TextBlock Text="Windows:" FontWeight="Bold" Margin="0,10,0,5" Foreground="#333"/>
+                                        <ItemsControl ItemsSource="{Binding Windows}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel Margin="20,0,0,5" Background="#FFF">
+                                                        <TextBlock Text="{Binding Hwnd, StringFormat='HWND: 0x{0:X8}'}" Foreground="#007ACC" FontFamily="Courier New"/>
+                                                        <TextBlock Text="{Binding WindowTitle}" Foreground="#333"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        
+                                        <TextBlock Text="No windows" Foreground="#999" Margin="20,5,0,0" FontStyle="Italic" Visibility="{Binding Windows.Count, Converter={StaticResource EmptyListToVisibilityConverter}}"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </GroupBox>
+        </StackPanel>
+    </Grid>
+</Window>

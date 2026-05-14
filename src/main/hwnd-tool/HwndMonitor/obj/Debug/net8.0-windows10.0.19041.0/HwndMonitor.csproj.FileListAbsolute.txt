@@ -1,0 +1,2 @@
+E:\Visual Studio Projects\xtream-player 2\src\main\hwnd-tool\HwndMonitor\obj\Debug\net8.0-windows10.0.19041.0\App.g.cs
+E:\Visual Studio Projects\xtream-player 2\src\main\hwnd-tool\HwndMonitor\obj\Debug\net8.0-windows10.0.19041.0\HwndMonitor_MarkupCompile.cache
