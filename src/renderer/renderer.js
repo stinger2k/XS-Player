@@ -831,6 +831,9 @@ function initWindowDrag() {
   };
 
   const onMouseUp = async () => {
+    // OPTIMIERUNG: Fenster-Drag beendet, Video-Info Update kann wieder laufen
+    _windowDragging = false;
+    
     // Cleanup: Cancel pending animation frame
     if (dragAnimFrame) {
       cancelAnimationFrame(dragAnimFrame);
@@ -862,6 +865,11 @@ function initWindowDrag() {
     const target = e.target instanceof Element ? e.target : null;
     if (!target || isDragHandle(target)) return;
     e.preventDefault();
+    
+    // OPTIMIERUNG: Signalisiere dass Fenster-Drag läuft
+    // refreshMpvVideoInfo() wird dann übersprungen um Blockierung zu vermeiden
+    _windowDragging = true;
+    
     const bounds = await api.getWindowBounds();
     if (!bounds) return;
     dragStart = { x: e.screenX, y: e.screenY };
@@ -4949,6 +4957,7 @@ function loadingHTML(text) {
 
 let _seekInterval = null;
 let _seekDragging = false;
+let _windowDragging = false;  // OPTIMIERUNG: Flag um Video-Info Updates während Fenster-Drag zu pauzieren
 let _mpvVideoInfoInterval = null;
 
 function fmtTime(s) {
@@ -5013,6 +5022,9 @@ function extractSampleRate(value) {
 async function refreshMpvVideoInfo() {
   if (!state.playing) return;
   try {
+    // OPTIMIERUNG: Starte nur wenn nicht gerade Fenster-Drag (blockiert UI)
+    if (_windowDragging) return;
+    
     const [width, height, fps, audioParams, sampleRateValue] = await Promise.all([
       api.getProperty("width"),
       api.getProperty("height"),
@@ -5039,7 +5051,9 @@ async function refreshMpvVideoInfo() {
 function startMpvVideoInfoUpdater() {
   stopMpvVideoInfoUpdater();
   refreshMpvVideoInfo();
-  _mpvVideoInfoInterval = setInterval(refreshMpvVideoInfo, 2000);
+  // OPTIMIERUNG: Interval auf 5 Sekunden erhöht (statt 2 Sekunden)
+  // Reduziert API-Last, besonders während Fenster-Dragging
+  _mpvVideoInfoInterval = setInterval(refreshMpvVideoInfo, 5000);
 }
 
 function stopMpvVideoInfoUpdater() {
