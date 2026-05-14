@@ -3274,12 +3274,8 @@ async function renderChannels(channels, cached = false) {
     _currentVirtualScroller = null;
   }
 
-  // WICHTIG: Container KOMPLETT leeren (alle Kinder + Event-Listener)
-  while (cl.firstChild) {
-    const child = cl.firstChild;
-    // Entferne Event-Listener vom Child
-    child.replaceWith(child.cloneNode(true));
-  }
+  // WICHTIG: Container KOMPLETT leeren (innerHTML entfernt automatisch alle Event-Listener)
+  // Nicht ineffizient mit while-Schleife + cloneNode arbeiten!
   cl.innerHTML = '';
   cl.scrollTop = 0;  // Scroll position zurücksetzen
 
