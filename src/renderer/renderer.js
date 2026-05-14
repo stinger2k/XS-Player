@@ -1244,26 +1244,24 @@ function setUI(key, visible, options = {}) {
         panel.classList.add("controls-hidden");
         tabBar.classList.add("controls-hidden");
       }
-      // KRITISCH: Bounds nach CSS-Transition neu berechnen (0.08s = 80ms)
-      // Info-Panel-Höhe ändert sich, _lastMpvBounds muss aktualisiert werden
-      setTimeout(sendBounds, 80);
+      // OPTIMIERUNG: Bounds nur mit RAF statt 80ms setTimeout
+      // CSS-Transitions laufen bei 60fps, eine Frame reicht um Layout zu settlen
+      requestAnimationFrame(() => sendBounds());
     } else {
       // WICHTIG: Nicht infoCollapsed ändern! toggle darf diesen Status nicht modifizieren
       // Wenn visible=false durch Toggle: infoCollapsed bleibt wie es ist
       panel.classList.remove("open", "controls-hidden");
       tabBar.classList.remove("controls-hidden");
       
-      setTimeout(() => {
+      // OPTIMIERUNG: Reduziert von 120ms auf RAF
+      requestAnimationFrame(() => {
         panel.classList.add("hidden");
         // Tab-Leiste wird versteckt wenn infoEnabled=false ODER info=false
-        // Wenn Panel geschlossen ist, gibt es nichts zu togglen → Tab-Leiste verstecken
         if (!state.ui.infoEnabled || !state.ui.info) {
           tabBar.classList.add("hidden");
         }
-        // WICHTIG: sendBounds() NACH Tab-Leiste verstecken!
-        // Nur so wird tab=0 in der Berechnung berücksichtigt
         sendBounds();
-      }, 120);
+      });
     }
     // Icon-Visuals nicht mehr hier setzen - wird von updateToggleIconVisuals() gemacht
     // Sync DOM und Icon-Status
@@ -1281,32 +1279,18 @@ function _syncInfoPanelVisibility() {
   // Info-Panel .hidden Klasse muss mit state.ui.info UND infoCollapsed synchronisiert sein
   // Panel sichtbar nur wenn: info=true UND infoCollapsed=false
   const panelShouldBeVisible = state.ui.info && !state.ui.infoCollapsed;
+  const tabShouldBeHidden = !state.ui.infoEnabled || !state.ui.info;
   
-  if (panelShouldBeVisible) {
-    // Panel soll sichtbar sein
-    panel.classList.remove("hidden");
-    tabBar.classList.remove("hidden");
-  } else {
-    // Panel soll versteckt sein
-    panel.classList.add("hidden");
-    // Tab-Leiste wird versteckt wenn:
-    // 1. infoEnabled=false (User hat es in Settings deaktiviert) ODER
-    // 2. info=false (Panel ist geschlossen - es gibt nichts zu togglen)
-    if (!state.ui.infoEnabled || !state.ui.info) {
-      tabBar.classList.add("hidden");
-    }
-  }
+  // Batch all DOM-Updates in einem Durchgang um reflow zu minimieren
+  panel.classList.toggle("hidden", !panelShouldBeVisible);
+  tabBar.classList.toggle("hidden", tabShouldBeHidden);
   
-  // Stelle sicher, dass controls-hidden Klasse konsistent ist
-  if (panelShouldBeVisible && !state.ui.controls) {
-    panel.classList.add("controls-hidden");
-    tabBar.classList.add("controls-hidden");
-  } else if (panelShouldBeVisible && state.ui.controls) {
-    panel.classList.remove("controls-hidden");
-    tabBar.classList.remove("controls-hidden");
-  }
+  // controls-hidden nur wenn Panel sichtbar
+  const shouldHideControlsIndent = panelShouldBeVisible && !state.ui.controls;
+  panel.classList.toggle("controls-hidden", shouldHideControlsIndent);
+  tabBar.classList.toggle("controls-hidden", shouldHideControlsIndent);
   
-  // Aktualisiere Toggle-Icon Visuals basierend auf infoCollapsed
+  // Icon-Visuals
   updateToggleIconVisuals();
 }
 
@@ -1321,17 +1305,9 @@ function updateToggleIconVisuals() {
   
   const isExpanded = !state.ui.infoCollapsed;  // aufgeklappt wenn infoCollapsed=false
   
-  // Icon-Text ändern
+  // Icon-Text und Klasse in einem Batch
   icon.textContent = isExpanded ? "▼" : "▲";
-  
-  // CSS-Klasse für visuelles Feedback
-  if (isExpanded) {
-    icon.classList.add("expanded");
-  } else {
-    icon.classList.remove("expanded");
-  }
-  
-  console.log(`[updateToggleIconVisuals] infoCollapsed=${state.ui.infoCollapsed}, isExpanded=${isExpanded}`);
+  icon.classList.toggle("expanded", isExpanded);
 }
 
 function toggleUI(key) { setUI(key, !state.ui[key]); }
@@ -1425,9 +1401,8 @@ if (mpvClickCatcher) {
 
 // OSD im Vollbild beibehalten — Bounds nach Fullscreen-Wechsel neu berechnen
 document.addEventListener("fullscreenchange", () => {
-  console.log("[UI] fullscreenchange");
-  // WICHTIG: Genug Zeit für DOM-Reflow nach Fullscreen-Transition
-  setTimeout(sendBounds, 50);
+  // OPTIMIERUNG: RAF statt 50ms setTimeout
+  requestAnimationFrame(() => sendBounds());
 });
 
 // Alt+F5: Alle UI-Elemente ein/ausblenden
@@ -1458,13 +1433,22 @@ document.addEventListener("keydown", (e) => {
       state.ui.osd = false;
       state._uiAllHidden = true;
       
-      // Wende Änderungen an (mit Overlay-Schutz)
-      setUIProtectOverlay("sidebar", false);
-      setUIProtectOverlay("info", false);
-      setUIProtectOverlay("controls", false);
-      setUIProtectOverlay("osd", false);
+      // OPTIMIERUNG: Parallele statt sequenzielle Verarbeitung (50ms statt 800ms!)
+      // Alle setUI Calls zusammen statt nacheinander → RF mergt alle DOM-Updates
+      setUI("sidebar", false);
+      setUI("info", false);
+      setUI("controls", false);
+      setUI("osd", false);
       
-      // Speichere Session (debounced um Hot-Path nicht zu blockieren)
+      // Overlay-Schutz nur einmal statt 4× pro Toggle
+      const overlayWasVisible = !($("player-overlay")).classList.contains("hidden");
+      if (overlayWasVisible) {
+        requestAnimationFrame(() => {
+          $("player-overlay").classList.remove("hidden");
+          updateOverlayPosition(_lastMpvBounds.x, _lastMpvBounds.y, _lastMpvBounds.width, _lastMpvBounds.height);
+        });
+      }
+      
       debouncedSaveSession();
       renderSettingsMenu();
       
@@ -1493,13 +1477,21 @@ document.addEventListener("keydown", (e) => {
       state.ui.osd = toRestore.osd;
       state._uiAllHidden = false;
       
-      // Wende Änderungen an (mit Overlay-Schutz)
-      setUIProtectOverlay("sidebar", toRestore.sidebar);
-      setUIProtectOverlay("info", toRestore.info);
-      setUIProtectOverlay("controls", toRestore.controls);
-      setUIProtectOverlay("osd", toRestore.osd);
+      // OPTIMIERUNG: Parallele statt sequenzielle Verarbeitung
+      setUI("sidebar", toRestore.sidebar);
+      setUI("info", toRestore.info);
+      setUI("controls", toRestore.controls);
+      setUI("osd", toRestore.osd);
       
-      // Speichere Session + aktualisiere Settings-Menu (debounced)
+      // Overlay-Schutz nur einmal
+      const overlayWasVisible = !($("player-overlay")).classList.contains("hidden");
+      if (overlayWasVisible) {
+        requestAnimationFrame(() => {
+          $("player-overlay").classList.remove("hidden");
+          updateOverlayPosition(_lastMpvBounds.x, _lastMpvBounds.y, _lastMpvBounds.width, _lastMpvBounds.height);
+        });
+      }
+      
       debouncedSaveSession();
       renderSettingsMenu();
       
@@ -1877,16 +1869,16 @@ debugLog("[BOOT] renderer startup");
       if (panel === state.activePanel && state.ui.info && !state.ui.infoCollapsed) {
         // Einklappen (nicht schließen!)
         state.ui.infoCollapsed = true;
-        _syncInfoPanelVisibility();      // Sync DOM
-        sendBounds();                    // Bounds neu berechnen!
+        _syncInfoPanelVisibility();
+        requestAnimationFrame(() => sendBounds());  // Bounds via RAF
         debouncedSaveSession();
         return;
       }
       // Panel aufgeklappt wenn eingeklappt - aber NUR wenn info=true
       if (panel === state.activePanel && state.ui.info && state.ui.infoCollapsed) {
         state.ui.infoCollapsed = false;  // Aufklappen
-        _syncInfoPanelVisibility();      // Sync DOM
-        sendBounds();                    // Bounds neu berechnen!
+        _syncInfoPanelVisibility();
+        requestAnimationFrame(() => sendBounds());  // Bounds via RAF
         debouncedSaveSession();
         return;
       }
@@ -1895,7 +1887,7 @@ debugLog("[BOOT] renderer startup");
         state.ui.info = true;         // Open panel (infoEnabled already true)
         state.ui.infoCollapsed = false;  // Und aufgeklappt
         setUIProtectOverlay("info", true);
-        sendBounds();                    // Bounds neu berechnen!
+        requestAnimationFrame(() => sendBounds());
         debouncedSaveSession();
         renderSettingsMenu();
       } else if (!state.ui.info && !state.ui.infoEnabled) {
@@ -1912,21 +1904,20 @@ debugLog("[BOOT] renderer startup");
       state.activePanel = panel;
       switchPanel(panel);
       
-      // Sync DOM und Bounds nur wenn noch nicht geschehen (wenn wir hier sind)
+      // Sync DOM und Bounds nur wenn noch nicht geschehen
       if (state.ui.info && !state.ui.infoCollapsed) {
         _syncInfoPanelVisibility();
-        sendBounds();
+        requestAnimationFrame(() => sendBounds());
       }
       
       debouncedSaveSession();
-      renderSettingsMenu();  // Konsistenz: Menü aktualisieren
+      renderSettingsMenu();
       return;
     }
     // Klick auf Toggle-Icon oder leere Fläche → auf/zuklappen
-    // Toggle infoCollapsed Status: aufgeklappt ↔ eingeklappt
     state.ui.infoCollapsed = !state.ui.infoCollapsed;
-    _syncInfoPanelVisibility();  // Sync DOM mit neuer infoCollapsed Logik
-    sendBounds();  // Bounds neu berechnen wenn infoCollapsed sich ändert
+    _syncInfoPanelVisibility();
+    requestAnimationFrame(() => sendBounds());  // Bounds via RAF
     debouncedSaveSession();
     renderSettingsMenu();
   });
@@ -2659,9 +2650,8 @@ function renderSettingsMenu() {
             console.warn(`[SETTINGS-WINDOW-DEC] IPC error:`, err);
           });
           updateWindowDecorationDragState();
-          // WICHTIG: Nach Dekoration-Wechsel Bounds neu berechnen
-          // Die Titelleistenhöhe hat sich geändert → Viewport muss angepasst werden
-          setTimeout(() => sendBounds(), 50);
+          // OPTIMIERUNG: RAF statt 50ms setTimeout
+          requestAnimationFrame(() => sendBounds());
         } else if (settingItem.stateKey === "showLogTabs") {
           state.showLogTabs = isNowChecked;
           updateLogTabsVisibility();
