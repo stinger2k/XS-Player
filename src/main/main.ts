@@ -1336,13 +1336,12 @@ function createWindow() {
     mainWindow?.webContents.send("mpv:resize");
     mpv.syncBoundsFromWindow();
   };
+  
   mainWindow.on("resize", () => {
     notify();
     // Speichere Window-State bei jeder Größenänderung
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const bounds = mainWindow.getBounds();
-    // WICHTIG: Merge mit aktueller windowDecoration um Konsistenz zu bewahren
-    // Validiere Bounds vor dem Speichern, um konsistente Werte zu garantieren
     const validatedBounds = validateAndCorrectWindowBounds({ 
       x: bounds.x, 
       y: bounds.y, 
@@ -1352,13 +1351,16 @@ function createWindow() {
     });
     saveWindowState(validatedBounds);
   });
+  
   mainWindow.on("move", () => {
-    notify();
-    // Speichere Window-State bei jeder Positionsänderung
+    // WICHTIG: applyBounds() NICHT hier aufrufen!
+    // Wenn Fenster nur verschoben wird (nicht resized), ändert sich die Viewport-Größe nicht.
+    // Das eingebettete mpv-Fenster wandert automatisch mit dem Parent mit (SetParent).
+    // applyBounds() würde nur unnötige PowerShell-Aufrufe verursachen.
+    
+    // Speichere nur Window-State bei jeder Positionsänderung (schnell)
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const bounds = mainWindow.getBounds();
-    // WICHTIG: Merge mit aktueller windowDecoration um Konsistenz zu bewahren
-    // Validiere Bounds vor dem Speichern, um konsistente Werte zu garantieren
     const validatedBounds = validateAndCorrectWindowBounds({ 
       x: bounds.x, 
       y: bounds.y, 
