@@ -101,7 +101,9 @@ function saveWindowState(state: WindowState) {
     _windowStateCached = merged; // Update Cache SOFORT
     
     fs.mkdirSync(path.dirname(windowStatePath), { recursive: true });
-    fs.writeFileSync(windowStatePath, JSON.stringify(merged, null, 2), "utf8");
+    // OPTIMIERUNG: JSON.stringify OHNE pretty-printing (null, 2 entfernen)
+    // Pretty-printing kostet CPU bei jedem Speichern - für Konfigdatei nicht nötig
+    fs.writeFileSync(windowStatePath, JSON.stringify(merged), "utf8");
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn("[WindowState] saveWindowState() failed:", msg, "- using cached state");
@@ -114,12 +116,29 @@ function saveWindowState(state: WindowState) {
 // Ensures that saved window positions are still valid.
 // If monitor was removed or position is outside → primary display.
 
+// Cache für screen.getAllDisplays() um Hardware-Abfragen zu reduzieren
+let _displaysCache: Electron.Display[] | null = null;
+let _displaysCacheTime = 0;
+const DISPLAYS_CACHE_MS = 5000;  // 5 Sekunden cachen
+
+function getDisplaysCached(): Electron.Display[] {
+  const now = Date.now();
+  // Cache-Validität prüfen
+  if (_displaysCache && (now - _displaysCacheTime) < DISPLAYS_CACHE_MS) {
+    return _displaysCache;
+  }
+  // Hardware-Abfrage nur wenn Cache abgelaufen
+  _displaysCache = screen.getAllDisplays();
+  _displaysCacheTime = now;
+  return _displaysCache;
+}
+
 function validateAndCorrectWindowBounds(state: WindowState): WindowState {
   if (!state.width || !state.height || state.x === undefined || state.y === undefined) {
     return state;
   }
 
-  const displays = screen.getAllDisplays();
+  const displays = getDisplaysCached();
   if (displays.length === 0) {
     console.warn("[WindowBounds] No displays found, using default position");
     return { ...state, x: 0, y: 0 };
@@ -1348,7 +1367,8 @@ function createWindow() {
     notify();
     // OPTIMIERUNG: Speichere nur wenn sich wirklich etwas geändert hat
     // Und mit Debounce 1000ms um SSD-Schreibvorgänge zu reduzieren
-    // (Die finale Position wird sowieso beim App-Exit gespeichert)
+    // validateAndCorrectWindowBounds() wird NICHT aufgerufen (Hardware-Abfrage sparen)
+    // Die finale Position wird sowieso beim App-Exit mit validateAndCorrectWindowBounds() gespeichert
     
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
@@ -1367,14 +1387,17 @@ function createWindow() {
       
       lastSavedBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
       
-      const validatedBounds = validateAndCorrectWindowBounds({ 
-        x: bounds.x, 
-        y: bounds.y, 
-        width: bounds.width, 
-        height: bounds.height, 
-        windowDecoration: _windowStateCached.windowDecoration 
+      // WICHTIG: KEINE validateAndCorrectWindowBounds() hier!
+      // screen.getAllDisplays() ist eine Hardware-Abfrage die teuer ist.
+      // Bei Resize ist die Position meist noch gültig.
+      // Die finale Validierung erfolgt beim App-Exit (before-quit).
+      saveWindowState({
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: bounds.height,
+        windowDecoration: _windowStateCached.windowDecoration
       });
-      saveWindowState(validatedBounds);
     }, 1000);  // 1000ms debounce: Nur nach Resize-Ende speichern
   });
   

@@ -968,6 +968,7 @@ function initInfoPanelResize() {
   let resizeState = null;
   let boundsUpdateFrame = null;
   let lastBoundsUpdate = 0;
+  let infoPanelSaveTimer = null;
 
   const onMouseMove = (e) => {
     if (!resizeState) return;
@@ -977,7 +978,14 @@ function initInfoPanelResize() {
     const newHeight = Math.max(100, startHeight - dy);  // Min 100px
     const rootStyle = document.documentElement.style;
     rootStyle.setProperty("--info-h", newHeight + "px");
-    localStorage.setItem("xs_info_panel_height", String(newHeight));
+    
+    // OPTIMIERUNG: localStorage.setItem() NICHT bei jedem mousemove!
+    // localStorage ist blockierend. Debounce 500ms nach Resize-Ende.
+    if (infoPanelSaveTimer) clearTimeout(infoPanelSaveTimer);
+    infoPanelSaveTimer = setTimeout(() => {
+      infoPanelSaveTimer = null;
+      localStorage.setItem("xs_info_panel_height", String(newHeight));
+    }, 500);
     
     // Echtzeit-Update: sendBounds mit requestAnimationFrame (max ~16ms bei 60fps)
     // WICHTIG: Nicht jeden Frame aufrufen, um IPC-Overhead zu minimieren
@@ -1024,6 +1032,7 @@ function initSidebarResize() {
   let resizeState = null;
   let boundsUpdateFrame = null;
   let lastBoundsUpdate = 0;
+  let sidebarSaveTimer = null;
 
   const onMouseMove = (e) => {
     if (!resizeState) return;
@@ -1033,7 +1042,14 @@ function initSidebarResize() {
     const newWidth = Math.max(150, Math.min(600, startWidth + dx));  // Min 150px, Max 600px
     const rootStyle = document.documentElement.style;
     rootStyle.setProperty("--sidebar-w", newWidth + "px");
-    localStorage.setItem("xs_sidebar_width", String(newWidth));
+    
+    // OPTIMIERUNG: localStorage.setItem() NICHT bei jedem mousemove!
+    // localStorage ist blockierend. Debounce 500ms nach Resize-Ende.
+    if (sidebarSaveTimer) clearTimeout(sidebarSaveTimer);
+    sidebarSaveTimer = setTimeout(() => {
+      sidebarSaveTimer = null;
+      localStorage.setItem("xs_sidebar_width", String(newWidth));
+    }, 500);
     
     // Echtzeit-Update: sendBounds mit requestAnimationFrame (max ~16ms bei 60fps)
     // WICHTIG: Nicht jeden Frame aufrufen, um IPC-Overhead zu minimieren
@@ -1081,6 +1097,7 @@ function initCatScrollResize() {
   let resizeState = null;
   let boundsUpdateFrame = null;
   let lastBoundsUpdate = 0;
+  let catScrollSaveTimer = null;
 
   const onMouseMove = (e) => {
     if (!resizeState) return;
@@ -1096,7 +1113,14 @@ function initCatScrollResize() {
     // Speichere als Prozentsatz (responsive für unterschiedliche Fenstergrößen)
     const percentage = (newHeight / containerHeight) * 100;
     const constrainedPct = Math.max(25, Math.min(75, percentage));
-    localStorage.setItem("xs_cat_scroll_height_pct", String(constrainedPct));
+    
+    // OPTIMIERUNG: localStorage.setItem() NICHT bei jedem mousemove!
+    // localStorage ist blockierend. Debounce 500ms nach Resize-Ende.
+    if (catScrollSaveTimer) clearTimeout(catScrollSaveTimer);
+    catScrollSaveTimer = setTimeout(() => {
+      catScrollSaveTimer = null;
+      localStorage.setItem("xs_cat_scroll_height_pct", String(constrainedPct));
+    }, 500);
     
     // Echtzeit-Update: sendBounds mit requestAnimationFrame (max ~16ms bei 60fps)
     // WICHTIG: Nicht jeden Frame aufrufen, um IPC-Overhead zu minimieren
