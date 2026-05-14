@@ -482,15 +482,29 @@ function queuePlay(url, title) {
     return;
   }
   _pendingPlay = null;
-  api.play(url, title).catch(err => console.error("[PLAY ERROR]", err));
+  // FIX: api.play() mit Retry-Logic bei Fehler (exponential backoff)
+  (async () => {
+    for (let attempt = 0; attempt <= 2; attempt++) {
+      try {
+        return await withTimeout(api.play(url, title), 10000, "[PLAY] timeout");
+      } catch (err) {
+        if (attempt === 2) {
+          epgLog("[PLAY] FEHLER nach 3 Versuchen: " + err.message);
+          console.error("[PLAY ERROR]", err);
+          return;
+        }
+        const delay = Math.pow(2, attempt) * 1000;
+        epgLog("[PLAY] Versuch " + (attempt + 1) + " fehlgeschlagen, retry nach " + delay + "ms");
+        await new Promise(r => setTimeout(r, delay));
+      }
+    }
+  })();
 }
 
 function flushPendingPlay() {
   if (_pendingPlay && _rendererReady) {
     const { url, title } = _pendingPlay;
-    _pendingPlay = null;
-    epgLog("[PLAY] flushing queued playback: " + title);
-    api.play(url, title).catch(err => console.error("[PLAY ERROR]", err));
+    playChannel(url, title);  // Nutze retry-logic von playChannel()
   }
 }
 
@@ -866,15 +880,27 @@ function initWindowDrag() {
     if (!target || isDragHandle(target)) return;
     e.preventDefault();
     
-    // OPTIMIERUNG: Signalisiere dass Fenster-Drag läuft
+    // OPTIMIERUNG: Fenster-Bounds lazy-loaden (nicht blocking im Handler)
+    // Vorherige Bounds aus Cache verwenden für initiale position
+    if (!windowBounds) {
+      windowBounds = _lastMpvBounds || { x: 0, y: 0 };
+    }
+    
+    // Signalisiere dass Fenster-Drag läuft
     // refreshMpvVideoInfo() wird dann übersprungen um Blockierung zu vermeiden
     _windowDragging = true;
     
-    const bounds = await api.getWindowBounds();
-    if (!bounds) return;
+    // FIX: Lazy-load bounds on next RAF statt synchron (verhindert Main-Thread blocking!)
+    requestAnimationFrame(async () => {
+      try {
+        const bounds = await withTimeout(api.getWindowBounds(), 5000);
+        if (bounds) windowBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+      } catch (err) {
+        epgLog("[DRAG] getWindowBounds error: " + err.message);
+      }
+    });
     dragStart = { x: e.screenX, y: e.screenY };
-    // WICHTIG: windowBounds MUSS Größe enthalten für konsistente Speicherung
-    windowBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+    // Bounds werden jetzt async geladen (fallback zu _lastMpvBounds wenn API-Fehler)
     osd.style.cursor = "grabbing";
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
@@ -1004,7 +1030,12 @@ function initInfoPanelResize() {
     if (infoPanelSaveTimer) clearTimeout(infoPanelSaveTimer);
     infoPanelSaveTimer = setTimeout(() => {
       infoPanelSaveTimer = null;
-      localStorage.setItem("xs_info_panel_height", String(newHeight));
+      // FIX: Error-Handling für localStorage (Quota-safe)
+      try {
+        localStorage.setItem("xs_info_panel_height", String(newHeight));
+      } catch (err) {
+        epgLog("[RESIZE] localStorage error: " + err.message);
+      }
     }, 500);
     
     // Echtzeit-Update: sendBounds mit requestAnimationFrame (max ~16ms bei 60fps)
@@ -1068,7 +1099,12 @@ function initSidebarResize() {
     if (sidebarSaveTimer) clearTimeout(sidebarSaveTimer);
     sidebarSaveTimer = setTimeout(() => {
       sidebarSaveTimer = null;
-      localStorage.setItem("xs_sidebar_width", String(newWidth));
+      // FIX: Error-Handling für localStorage
+      try {
+        localStorage.setItem("xs_sidebar_width", String(newWidth));
+      } catch (err) {
+        epgLog("[RESIZE] localStorage error: " + err.message);
+      }
     }, 500);
     
     // Echtzeit-Update: sendBounds mit requestAnimationFrame (max ~16ms bei 60fps)
@@ -1139,7 +1175,12 @@ function initCatScrollResize() {
     if (catScrollSaveTimer) clearTimeout(catScrollSaveTimer);
     catScrollSaveTimer = setTimeout(() => {
       catScrollSaveTimer = null;
-      localStorage.setItem("xs_cat_scroll_height_pct", String(constrainedPct));
+      // FIX: Error-Handling für localStorage
+      try {
+        localStorage.setItem("xs_cat_scroll_height_pct", String(constrainedPct));
+      } catch (err) {
+        epgLog("[SCROLL] localStorage error: " + err.message);
+      }
     }, 500);
     
     // Echtzeit-Update: sendBounds mit requestAnimationFrame (max ~16ms bei 60fps)
@@ -1948,7 +1989,12 @@ function normalizeUrl(url) {
 }
 
 async function switchToLogin() {
-  await api.stop();
+  // FIX: api.stop() mit Timeout (verhindert Hängen wenn mpv-Prozess stuck ist)
+  try {
+    await withTimeout(api.stop(), 5000, "[STOP] timeout");
+  } catch (err) {
+    epgLog("[STOP] error beim Beenden: " + err.message);
+  }
   // API-Cache leeren bei Profilwechsel
   state._apiCache = { live: null, vod: null, series: null, radio: null };
   $("player-overlay").classList.remove("hidden");
@@ -2771,16 +2817,32 @@ async function loadLiveChannels() {
     setActiveTabForMode("live");
     return;
   }
+  
+  // FEHLERBEHANDLUNG: Null-Check für state.client
+  if (!state.client) {
+    epgLog("[LOAD] FEHLER: state.client ist null");
+    $("ch-list").innerHTML='<div class="cat-item" style="color:var(--red);padding:12px">Keine Verbindung</div>';
+    hideRenderOverlay();
+    setActiveTabForMode("live");
+    return;
+  }
+  
   showRenderOverlay("Lade Live-Kanäle…");
   try {
-    const [cats,streams] = await Promise.all([state.client.getLiveCategories(), state.client.getLiveStreams()]);
+    // FIX: Timeout-Protection für API-Calls (15s Limit)
+    const [cats, streams] = await Promise.all([
+      withTimeout(state.client.getLiveCategories(), 15000, "[LOAD] Live-Categories timeout"),
+      withTimeout(state.client.getLiveStreams(), 15000, "[LOAD] Live-Streams timeout")
+    ]);
     epgLog("[LOAD] live: " + streams.length + " Kanäle geladen");
     state._apiCache.live = { cats, streams };
-    state.categories=cats; state.channels=streams; state.filtered=streams;
-    renderCats(cats); renderChannels(streams).catch(err => console.error("[renderChannels]", err));
+    state.categories = cats; state.channels = streams; state.filtered = streams;
+    renderCats(cats);
+    // FIX: Await renderChannels statt Fire-and-Forget (verhindert Race Conditions)
+    await renderChannels(streams).catch(err => epgLog("[renderChannels] Error: " + err.message));
   } catch (err) {
+    epgLog("[LOAD] FEHLER: " + (err.message || err));
     $("ch-list").innerHTML='<div class="cat-item" style="color:var(--red);padding:12px">Fehler beim Laden</div>';
-    console.error(err);
   } finally {
     hideRenderOverlay();
     setActiveTabForMode("live");
@@ -4064,8 +4126,22 @@ async function loadVOD() {
   // Liste leeren und Loading-State anzeigen
   $("ch-list").innerHTML = loadingHTML("Lade VOD-Filme…");
   showRenderOverlay("Lade VOD…");
+  
+  // FIX: Null-Check für state.client
+  if (!state.client) {
+    epgLog("[LOAD] FEHLER: state.client ist null");
+    $("ch-list").innerHTML='<div class="cat-item" style="color:var(--red);padding:12px">Keine Verbindung</div>';
+    hideRenderOverlay();
+    setActiveTabForMode("vod");
+    return;
+  }
+  
   try {
-    const [cats,streams]=await Promise.all([state.client.getVODCategories(),state.client.getVODStreams()]);
+    // FIX: Timeout-Protection für API-Calls
+    const [cats, streams] = await Promise.all([
+      withTimeout(state.client.getVODCategories(), 15000, "[LOAD] VOD-Categories timeout"),
+      withTimeout(state.client.getVODStreams(), 15000, "[LOAD] VOD-Streams timeout")
+    ]);
     epgLog("[LOAD] vod: " + streams.length + " Filme geladen");
     state._apiCache.vod = { cats, streams };
     state.categories=cats; state.channels=streams; state.filtered=streams;
@@ -4699,7 +4775,12 @@ $("btn-play-pause").addEventListener("click", async () => {
   }
 });
 $("btn-stop").addEventListener("click", async () => {
-  await api.stop();  // stopStream: mpv geht in idle, bleibt eingebettet
+  // FIX: api.stop() mit Timeout
+  try {
+    await withTimeout(api.stop(), 5000, "[STOP] timeout");
+  } catch (err) {
+    epgLog("[STOP] error: " + err.message);
+  }
   $("player-overlay").classList.remove("hidden");
   // Positioniere player-overlay mittig im mpv-Bereich mit aktuellen Bounds
   updateOverlayPosition(_lastMpvBounds.x, _lastMpvBounds.y, _lastMpvBounds.width, _lastMpvBounds.height);
