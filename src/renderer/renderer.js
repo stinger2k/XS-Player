@@ -3177,6 +3177,8 @@ async function updateChannelEPGAsync(ch) {
 
 // ── Virtual Scrolling für große Kanallisten ────────────────────────────────
 // OPTIMIERUNG: Nur sichtbare Items rendern + Lazy-Load beim Scrollen
+let _currentVirtualScroller = null;  // Global reference für Cleanup
+
 class VirtualChannelScroller {
   constructor(container, channels, renderFunc) {
     this.container = container;
@@ -3186,6 +3188,7 @@ class VirtualChannelScroller {
     this.bufferSize = 5;   // Extra items above/below viewport for smooth scroll
     this.rendered = new Set();  // Set of rendered indices
     this.scrollTimer = null;
+    this.scrollHandler = null;  // Store handler for cleanup
     this.init();
   }
 
@@ -3194,10 +3197,25 @@ class VirtualChannelScroller {
     this.updateVisibleRange();
     
     // Scroll event listener mit Debouncing (50ms)
-    this.container.addEventListener("scroll", () => {
+    // WICHTIG: Store handler reference damit wir ihn später entfernen können
+    this.scrollHandler = () => {
       if (this.scrollTimer) clearTimeout(this.scrollTimer);
       this.scrollTimer = setTimeout(() => this.updateVisibleRange(), 50);
-    });
+    };
+    this.container.addEventListener("scroll", this.scrollHandler);
+  }
+
+  destroy() {
+    // CLEANUP: Entferne Event-Listener + Timer
+    if (this.scrollHandler) {
+      this.container.removeEventListener("scroll", this.scrollHandler);
+      this.scrollHandler = null;
+    }
+    if (this.scrollTimer) {
+      clearTimeout(this.scrollTimer);
+      this.scrollTimer = null;
+    }
+    this.rendered.clear();
   }
 
   updateVisibleRange() {
@@ -3250,10 +3268,23 @@ async function renderChannels(channels, cached = false) {
     return;
   }
 
+  // CLEANUP: Alte VirtualChannelScroller-Instanz aufräumen
+  if (_currentVirtualScroller) {
+    _currentVirtualScroller.destroy();
+    _currentVirtualScroller = null;
+  }
+
+  // WICHTIG: Container KOMPLETT leeren (alle Kinder + Event-Listener)
+  while (cl.firstChild) {
+    const child = cl.firstChild;
+    // Entferne Event-Listener vom Child
+    child.replaceWith(child.cloneNode(true));
+  }
+  cl.innerHTML = '';
+  cl.scrollTop = 0;  // Scroll position zurücksetzen
+
   // OPTIMIERUNG: Virtual Scrolling für 100+ Kanäle (sonst normales Rendering)
   if (channels.length > 100) {
-    cl.innerHTML = '';  // Clear container
-    
     // Render factory function
     const renderItem = (ch, i) => {
       const abbr = ch.name.replace(/[^A-Z0-9]/gi, "").slice(0, 3).toUpperCase() || "CH";
@@ -3275,7 +3306,7 @@ async function renderChannels(channels, cached = false) {
     };
 
     // Use Virtual Scroller (nur sichtbare Items + Buffer)
-    new VirtualChannelScroller(cl, channels, renderItem);
+    _currentVirtualScroller = new VirtualChannelScroller(cl, channels, renderItem);
     
     // After virtual list init: async load subtitles
     requestAnimationFrame(() => {
@@ -4494,6 +4525,17 @@ function findFirstEpisodeInSeries(seriesInfo) {
 function renderVODList(items, cached = false) {
   const cl=$("ch-list");
   if(!items.length){cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Filme</div>';return;}
+  
+  // CLEANUP: Alte VirtualChannelScroller aufräumen (falls aktiv)
+  if (_currentVirtualScroller) {
+    _currentVirtualScroller.destroy();
+    _currentVirtualScroller = null;
+  }
+  
+  // Clear container + scroll position
+  cl.innerHTML = '';
+  cl.scrollTop = 0;
+  
   renderChunked(cl, items, (v, i) => {
     const hue=(v.stream_id*83)%360;
     const coverUrl = v.stream_icon || v.cover || "";
@@ -4593,6 +4635,17 @@ async function loadSeries() {
 function renderSeriesList(items, cached = false) {
   const cl=$("ch-list");
   if(!items.length){cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Serien</div>';return;}
+  
+  // CLEANUP: Alte VirtualChannelScroller aufräumen (falls aktiv)
+  if (_currentVirtualScroller) {
+    _currentVirtualScroller.destroy();
+    _currentVirtualScroller = null;
+  }
+  
+  // Clear container + scroll position
+  cl.innerHTML = '';
+  cl.scrollTop = 0;
+  
   renderChunked(cl, items, (s, i) => {
     const hue=(s.series_id*61)%360;
     const coverUrl = s.cover || s.stream_icon || "";
@@ -4825,6 +4878,17 @@ function renderRadioList(items, cached = false) {
     cl.innerHTML = '<div class="cat-item" style="color:var(--text2);padding:12px">Keine Radio-Sender</div>';
     return;
   }
+  
+  // CLEANUP: Alte VirtualChannelScroller aufräumen (falls aktiv)
+  if (_currentVirtualScroller) {
+    _currentVirtualScroller.destroy();
+    _currentVirtualScroller = null;
+  }
+  
+  // Clear container + scroll position
+  cl.innerHTML = '';
+  cl.scrollTop = 0;
+  
   renderChunked(cl, items, (ch, i) => {
     const abbr = ch.name.replace(/[^A-Z0-9]/gi,"").slice(0,3).toUpperCase() || "RD";
     const hue  = (ch.stream_id * 53) % 360;
