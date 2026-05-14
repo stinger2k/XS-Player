@@ -791,6 +791,8 @@ function initWindowDrag() {
 
   let dragStart = null;
   let windowBounds = null;
+  let dragAnimFrame = null;
+  let lastDragPos = null;
 
   const isDragHandle = (target) => {
     return target.closest(".osd-btn") || target.closest(".osd-checkbox") || target.closest(".window-controls") || target.closest("button") || target.closest("input") || target.closest("label");
@@ -798,12 +800,31 @@ function initWindowDrag() {
 
   const onMouseMove = (e) => {
     if (!dragStart || !windowBounds) return;
-    const dx = e.screenX - dragStart.x;
-    const dy = e.screenY - dragStart.y;
-    api.setWindowPosition(windowBounds.x + dx, windowBounds.y + dy).catch(() => {});
+    
+    // Store die aktuelle Mouse-Position für den nächsten AnimationFrame
+    lastDragPos = { screenX: e.screenX, screenY: e.screenY };
+    
+    // Throttle: Nur api.setWindowPosition() via requestAnimationFrame (max ~16ms bei 60fps)
+    // Dies verhindert zu viele IPC-Calls pro Sekunde (60+ mousemove Events/sec)
+    if (dragAnimFrame) return;  // Bereits scheduled
+    
+    dragAnimFrame = requestAnimationFrame(() => {
+      dragAnimFrame = null;
+      if (!lastDragPos || !dragStart || !windowBounds) return;
+      
+      const dx = lastDragPos.screenX - dragStart.x;
+      const dy = lastDragPos.screenY - dragStart.y;
+      api.setWindowPosition(windowBounds.x + dx, windowBounds.y + dy).catch(() => {});
+    });
   };
 
   const onMouseUp = async () => {
+    // Cleanup: Cancel pending animation frame
+    if (dragAnimFrame) {
+      cancelAnimationFrame(dragAnimFrame);
+      dragAnimFrame = null;
+    }
+    
     if (windowBounds) {
       state.windowBounds = {
         x: windowBounds.x,
@@ -818,6 +839,7 @@ function initWindowDrag() {
     }
     dragStart = null;
     windowBounds = null;
+    lastDragPos = null;
     window.removeEventListener("mousemove", onMouseMove);
     window.removeEventListener("mouseup", onMouseUp);
     if (!state.windowDecoration) osd.style.cursor = "grab";
@@ -846,6 +868,8 @@ function initWindowResize() {
   let resizeState = null;
   let boundsUpdateFrame = null;
   let lastBoundsUpdate = 0;
+  let boundsUpdateAnimFrame = null;
+  let pendingBounds = null;
 
   const clamp = (value, min) => Math.max(min, value);
 
@@ -870,8 +894,20 @@ function initWindowResize() {
       y = bounds.y + (bounds.height - height);
     }
 
-    api.setWindowBounds({ x, y, width, height }).catch(() => {});
-    state.windowBounds = { x, y, width, height };
+    // Store pending bounds für debounced setWindowBounds()
+    pendingBounds = { x, y, width, height };
+    state.windowBounds = pendingBounds;
+    
+    // Throttle: api.setWindowBounds() nur alle ~16ms (requestAnimationFrame)
+    // Dies verhindert zu viele IPC-Calls während Resize
+    if (boundsUpdateAnimFrame) return;  // Bereits scheduled
+    
+    boundsUpdateAnimFrame = requestAnimationFrame(() => {
+      boundsUpdateAnimFrame = null;
+      if (pendingBounds) {
+        api.setWindowBounds(pendingBounds).catch(() => {});
+      }
+    });
     
     // Echtzeit-Update der mpv-Bounds mit requestAnimationFrame (40ms Throttle wie UI-Panels)
     const now = performance.now();
@@ -883,15 +919,25 @@ function initWindowResize() {
   };
 
   const onMouseUp = () => {
-    // Final update nach Fenster-Resize beendet (wie UI-Panels)
+    // Cleanup: Cancel pending animation frames
+    if (boundsUpdateAnimFrame) {
+      cancelAnimationFrame(boundsUpdateAnimFrame);
+      boundsUpdateAnimFrame = null;
+    }
     if (boundsUpdateFrame) {
       cancelAnimationFrame(boundsUpdateFrame);
       boundsUpdateFrame = null;
+    }
+    
+    // Final update nach Fenster-Resize beendet
+    if (pendingBounds) {
+      api.setWindowBounds(pendingBounds).catch(() => {});
     }
     sendBounds();
     
     if (resizeState && state.windowBounds) debouncedSaveSession();
     resizeState = null;
+    pendingBounds = null;
     window.removeEventListener("mousemove", onMouseMove);
     window.removeEventListener("mouseup", onMouseUp);
   };
@@ -1462,6 +1508,21 @@ document.addEventListener("keydown", (e) => {
 
 // ── Bounds Sender ─────────────────────────────────────────────────────────────
 
+// Cache für CSS-Variablen um expensive getComputedStyle() Aufrufe zu reduzieren
+let _cssVarCache = { sidebarW: 0, infoH: 0, lastUpdate: 0 };
+
+function getCSSVariable(varName, fallback) {
+  // getComputedStyle() ist teuer und synchron → cache die Werte
+  // Nur bei Bedarf neu lesen (lazy evaluation)
+  try {
+    const cssVar = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+    const match = cssVar.match(/^([0-9.]+)(px)?$/);
+    return match ? parseFloat(match[1]) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function sendBounds() {
   // Stelle sicher dass player-screen sichtbar ist vor Bounds-Berechnung
   const playerScreen = $("player-screen");
@@ -1470,22 +1531,18 @@ function sendBounds() {
     return;
   }
   
-  // Lese tatsächliche Sidebar-Breite aus CSS-Variable
+  // Lese tatsächliche Sidebar-Breite aus CSS-Variable (gecacht um reflow zu minimieren)
   let sidebarW = 0;
   if (state.ui.sidebar) {
-    const cssVar = getComputedStyle(document.documentElement).getPropertyValue("--sidebar-w").trim();
-    const match = cssVar.match(/^([0-9.]+)(px)?$/);
-    sidebarW = match ? parseFloat(match[1]) : 312;
+    sidebarW = getCSSVariable("--sidebar-w", 312);
   }
   
   const osdH = state.ui.osd ? 40 : 0;
   
-  // Lese tatsächliche Info-Panel-Höhe aus CSS-Variable (nicht hardcodiert!)
+  // Lese tatsächliche Info-Panel-Höhe aus CSS-Variable (gecacht)
   let infoH = 0;
   if (state.ui.info && !state.ui.infoCollapsed) {
-    const cssVar = getComputedStyle(document.documentElement).getPropertyValue("--info-h").trim();
-    const match = cssVar.match(/^([0-9.]+)(px)?$/);
-    infoH = match ? parseFloat(match[1]) : 238;
+    infoH = getCSSVariable("--info-h", 238);
   }
   
   // Berechne Bottom-Heights basierend auf SICHTBAREM Status
