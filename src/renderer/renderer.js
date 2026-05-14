@@ -1286,30 +1286,22 @@ function _syncInfoPanelVisibility() {
   
   if (!panel || !tabBar) return;
   
-  console.log(`[_syncInfoPanelVisibility] START: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}, infoEnabled=${state.ui.infoEnabled}`);
-  
   // Info-Panel .hidden Klasse muss mit state.ui.info UND infoCollapsed synchronisiert sein
   // Panel sichtbar nur wenn: info=true UND infoCollapsed=false
   const panelShouldBeVisible = state.ui.info && !state.ui.infoCollapsed;
-  console.log(`[_syncInfoPanelVisibility] panelShouldBeVisible=${panelShouldBeVisible} (info=${state.ui.info} && !infoCollapsed=${!state.ui.infoCollapsed})`);
   
   if (panelShouldBeVisible) {
     // Panel soll sichtbar sein
-    console.log(`[_syncInfoPanelVisibility] Panel SICHTBAR: hidden-Klasse entfernen`);
     panel.classList.remove("hidden");
     tabBar.classList.remove("hidden");
   } else {
     // Panel soll versteckt sein
-    console.log(`[_syncInfoPanelVisibility] Panel VERSTECKT: hidden-Klasse hinzufügen`);
     panel.classList.add("hidden");
     // Tab-Leiste wird versteckt wenn:
     // 1. infoEnabled=false (User hat es in Settings deaktiviert) ODER
     // 2. info=false (Panel ist geschlossen - es gibt nichts zu togglen)
     if (!state.ui.infoEnabled || !state.ui.info) {
-      console.log(`[_syncInfoPanelVisibility] Tab-Leiste VERSTECKT: infoEnabled=${state.ui.infoEnabled} OR info=${state.ui.info}`);
       tabBar.classList.add("hidden");
-    } else {
-      console.log(`[_syncInfoPanelVisibility] Tab-Leiste SICHTBAR: infoEnabled=true AND info=true`);
     }
   }
   
@@ -1905,70 +1897,50 @@ debugLog("[BOOT] renderer startup");
 
   // Tab-Leiste: Klick öffnet/schließt Info-Panel
   $("panel-tab-bar").addEventListener("click", (e) => {
-    console.log("[PANEL-TAB-BAR] Click event fired");
     if (e.target.closest("#btn-switch-profile") || e.target.closest(".osd-checkbox") || e.target.closest("#btn-epg-refresh")) {
-      console.log("[PANEL-TAB-BAR] Ignored click (special button)");
       return;  // Ignoriere diese Buttons
     }
     const ptab = e.target.closest(".ptab");
     if (ptab) {
       const panel = ptab.dataset.panel;
-      console.log("[PANEL-TAB-BAR] Tab clicked:", panel, "active:", ptab.classList.contains("active"), "info:", state.ui.info, "infoCollapsed:", state.ui.infoCollapsed);
       
       // Klick auf bereits angezeigten Panel Tab → Panel eingeklappt/aufgeklappt (toggle infoCollapsed)
       // WICHTIG: Checke state.activePanel, nicht die DOM-Klasse (die wird erst später gesetzt!)
       if (panel === state.activePanel && state.ui.info && !state.ui.infoCollapsed) {
-        console.log("[TAB-DEBUG] Szenario 1: Tab ist aktuell aktiv + info=true + infoCollapsed=false → einklappen");
-        console.log("[TAB-DEBUG] VOR: infoCollapsed=false");
-        // WICHTIG: Nur infoCollapsed setzen, info und infoEnabled NICHT ändern!
-        // Tab-Leiste bleibt sichtbar weil infoEnabled=true bleibt
-        state.ui.infoCollapsed = true;  // Einklappen (nicht schließen!)
-        console.log("[TAB-DEBUG] NACH: infoCollapsed=true");
+        // Einklappen (nicht schließen!)
+        state.ui.infoCollapsed = true;
         _syncInfoPanelVisibility();      // Sync DOM
         sendBounds();                    // Bounds neu berechnen!
         saveSession();
-        console.log("[TAB-DEBUG] Session gespeichert");
         return;
       }
       // Panel aufgeklappt wenn eingeklappt - aber NUR wenn info=true
       if (panel === state.activePanel && state.ui.info && state.ui.infoCollapsed) {
-        console.log("[TAB-DEBUG] Szenario 2: Tab ist aktuell aktiv + info=true + infoCollapsed=true → aufklappen");
-        console.log("[TAB-DEBUG] VOR: infoCollapsed=true");
         state.ui.infoCollapsed = false;  // Aufklappen
-        console.log("[TAB-DEBUG] NACH: infoCollapsed=false");
         _syncInfoPanelVisibility();      // Sync DOM
         sendBounds();                    // Bounds neu berechnen!
         saveSession();
-        console.log("[TAB-DEBUG] Session gespeichert");
         return;
       }
       // Panel öffnen falls zu - aber NUR wenn infoEnabled=true (Strict Mode)
       if (!state.ui.info && state.ui.infoEnabled) {
-        console.log("[TAB-DEBUG] Szenario 3: Panel geschlossen + infoEnabled=true → Panel öffnen + aufklappen");
-        console.log("[TAB-DEBUG] VOR: info=false, infoCollapsed=" + state.ui.infoCollapsed);
         state.ui.info = true;         // Open panel (infoEnabled already true)
         state.ui.infoCollapsed = false;  // Und aufgeklappt
-        console.log("[TAB-DEBUG] NACH: info=true, infoCollapsed=false");
         setUIProtectOverlay("info", true);
         sendBounds();                    // Bounds neu berechnen!
         saveSession();
-        console.log("[TAB-DEBUG] Session gespeichert");
         renderSettingsMenu();
       } else if (!state.ui.info && !state.ui.infoEnabled) {
-        console.log("[TAB-DEBUG] Szenario 4: Panel geschlossen und infoEnabled=false (Strict Mode - panel disabled)");
         return;
       }
       
       // KRITISCH: Wenn Panel eingeklappt ist und auf einen ANDEREN Tab geklickt wird → aufklappen!
       // Dies ermöglicht einfaches Tab-Wechseln mit automatischem Aufklappen
       if (panel !== state.activePanel && state.ui.info && state.ui.infoCollapsed) {
-        console.log("[TAB-DEBUG] Szenario 5: NEUER Tab geklickt + info=true + infoCollapsed=true → aufklappen + wechseln");
         state.ui.infoCollapsed = false;  // Aufklappen beim Tab-Wechsel
-        console.log("[TAB-DEBUG] infoCollapsed = false (auto-expand bei Tab-Wechsel)");
       }
       
       // Tab wechseln + merken
-      console.log("[PANEL-TAB-BAR] Switch panel to:", panel);
       state.activePanel = panel;
       switchPanel(panel);
       
@@ -1984,10 +1956,7 @@ debugLog("[BOOT] renderer startup");
     }
     // Klick auf Toggle-Icon oder leere Fläche → auf/zuklappen
     // Toggle infoCollapsed Status: aufgeklappt ↔ eingeklappt
-    console.log("[PANEL-TAB-BAR] Toggle icon/empty area clicked");
-    
     state.ui.infoCollapsed = !state.ui.infoCollapsed;
-    console.log(`[PANEL-TAB-BAR] Toggle: infoCollapsed=${state.ui.infoCollapsed}, info=${state.ui.info}, infoEnabled=${state.ui.infoEnabled}`);
     _syncInfoPanelVisibility();  // Sync DOM mit neuer infoCollapsed Logik
     sendBounds();  // Bounds neu berechnen wenn infoCollapsed sich ändert
     saveSession();
@@ -2632,11 +2601,9 @@ function renderSettingsMenu() {
     } else if (item.type === "font-checkbox") {
       const diff = Math.abs(state.fontScale - item.scale);
       isActive = diff < 0.01;
-      console.log(`[renderSettingsMenu] font-checkbox: id=${item.id}, state.fontScale=${state.fontScale}, item.scale=${item.scale}, diff=${diff.toFixed(4)}, isActive=${isActive}`);
     } else if (item.type === "icon-checkbox") {
       const diff = Math.abs(state.imageScale - item.scale);
       isActive = diff < 0.01;
-      console.log(`[renderSettingsMenu] icon-checkbox: id=${item.id}, state.imageScale=${state.imageScale}, item.scale=${item.scale}, diff=${diff.toFixed(4)}, isActive=${isActive}`);
     }
     
     if (item.type === "checkbox" || item.type === "font-checkbox" || item.type === "icon-checkbox") {
@@ -2647,11 +2614,8 @@ function renderSettingsMenu() {
       }
       // Debug-Logs für alle checkbox types
       if (item.id === "controls") {
-        console.log(`[renderSettingsMenu] HTML generation controls: isActive=${isActive}, will render checked=${isActive ? "yes" : "no"}`);
       } else if (item.id === "window-dec") {
-        console.log(`[renderSettingsMenu] HTML generation window-dec: isActive=${isActive}, state.windowDecoration=${state.windowDecoration}, will render checked=${isActive ? "yes" : "no"}`);
       } else if (item.id === "sidebar" || item.id === "info" || item.id === "osd" || item.id === "resume-auto" || item.id === "debug-tabs") {
-        console.log(`[renderSettingsMenu] HTML generation ${item.id}: isActive=${isActive}, will render checked=${isActive ? "yes" : "no"}`);
       }
       return `<label class="settings-checkbox" data-setting-id="${item.id}">
         <input type="checkbox" ${isActive ? "checked" : ""} />
@@ -2668,17 +2632,9 @@ function renderSettingsMenu() {
   `;
   
   // Debug: Nach dem innerHTML-Set, zeige die rendered Checkboxes
-  settingsPanel.querySelectorAll(".settings-checkbox input[type='checkbox']").forEach(input => {
-    const label = input.closest(".settings-checkbox");
-    const settingId = label.dataset.settingId;
-    if (settingId === "controls" || settingId === "sidebar") {
-      console.log(`[renderSettingsMenu] RENDERED: ${settingId} input.checked=${input.checked}`);
-    }
-  });
   
   // Event-Handler für Checkboxes - direkter Input-Click Handler
   const checkboxElements = settingsPanel.querySelectorAll(".settings-checkbox input[type='checkbox']");
-  console.log(`[renderSettingsMenu] Attaching listeners to ${checkboxElements.length} checkboxes`);
   checkboxElements.forEach(input => {
     input.addEventListener("change", () => {
       const label = input.closest(".settings-checkbox");
@@ -2696,7 +2652,6 @@ function renderSettingsMenu() {
           
           // Wenn Sidebar aktiviert wird (checked): Auch andere UI-Elemente aktivieren
           if (isNowChecked) {
-            console.log("[SETTINGS-SIDEBAR] Sidebar checked: Enabling other UI elements");
             state.ui.infoEnabled = true;
             state.ui.info = true;
             state.ui.controlsEnabled = true;
@@ -2714,14 +2669,11 @@ function renderSettingsMenu() {
           // Settings-Checkbox kontrolliert infoEnabled (Aktivierung)
           // Wenn eingeschaltet: info=true (Panel öffnen) + infoCollapsed=false (aufgeklappt)
           // Wenn ausgeschaltet: info=false (Panel schließen) + infoCollapsed=false (für nächstes Öffnen)
-          console.log(`[SETTINGS-INFO] Checkbox changed: isNowChecked=${isNowChecked}`);
           state.ui.infoEnabled = isNowChecked;
           state.ui.info = isNowChecked;
           // WICHTIG: Wenn User schaltet um, Panel sollte aufgeklappt sein (nicht eingeklappt)
           state.ui.infoCollapsed = false;
-          console.log(`[SETTINGS-INFO] State updated: infoEnabled=${state.ui.infoEnabled}, info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
           setUIProtectOverlay("info", isNowChecked);
-          console.log(`[SETTINGS-INFO] setUI called with ${isNowChecked}`);
         } else if (settingItem.stateKey === "controls") {
           state.ui.controlsEnabled = isNowChecked;
           state.ui.controls = isNowChecked;  // Zeige an wenn gehakt, verstecke wenn nicht gehakt
@@ -2735,7 +2687,6 @@ function renderSettingsMenu() {
         } else if (settingItem.stateKey === "windowDecoration") {
           state.windowDecoration = isNowChecked;
           // Sende windowDecoration zum Main-Process um in window-state.json zu speichern
-          console.log(`[SETTINGS-WINDOW-DEC] Changing windowDecoration to ${isNowChecked}, sending to Main-Process`);
           api.setWindowDecoration(isNowChecked).catch(err => {
             console.warn(`[SETTINGS-WINDOW-DEC] IPC error:`, err);
           });
@@ -2748,9 +2699,7 @@ function renderSettingsMenu() {
           updateLogTabsVisibility();
         }
         saveSession();
-        console.log(`[SETTINGS] After saveSession - state.ui.info=${state.ui.info}, state.ui.infoEnabled=${state.ui.infoEnabled}`);
         renderSettingsMenu();
-        console.log(`[SETTINGS] After renderSettingsMenu - state.ui.info=${state.ui.info}`);
       } else if (settingItem.type === "font-checkbox") {
         // Schriftgröße ändern
         applyFontScale(settingItem.scale);
@@ -2764,7 +2713,6 @@ function renderSettingsMenu() {
       }
     });
   });
-  console.log(`[renderSettingsMenu] END - state.ui.controls=${state.ui.controls}`);
   
   // Debug: Zeige die aktuellen Checkbox-Zustände NACH dem Rendern
   const checkboxes = settingsPanel.querySelectorAll(".settings-checkbox");
