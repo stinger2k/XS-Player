@@ -1337,6 +1337,8 @@ function createWindow() {
     mpv.syncBoundsFromWindow();
   };
   
+  let moveTimer: ReturnType<typeof setTimeout> | null = null;
+  
   mainWindow.on("resize", () => {
     notify();
     // Speichere Window-State bei jeder Größenänderung
@@ -1353,22 +1355,27 @@ function createWindow() {
   });
   
   mainWindow.on("move", () => {
-    // WICHTIG: applyBounds() NICHT hier aufrufen!
-    // Wenn Fenster nur verschoben wird (nicht resized), ändert sich die Viewport-Größe nicht.
-    // Das eingebettete mpv-Fenster wandert automatisch mit dem Parent mit (SetParent).
-    // applyBounds() würde nur unnötige PowerShell-Aufrufe verursachen.
+    // WICHTIG: saveWindowState() NICHT synchron bei jedem move-Event!
+    // fs.writeFileSync() + validateAndCorrectWindowBounds() sind BLOCKIEREND
+    // Beim Fenster-Verschieben: 60 move-Events/sec × fs.writeFileSync = HANG!
+    // 
+    // Debounce 500ms: saveWindowState() wird nur NACH dem Verschieben aufgerufen
+    // Während des Verschiebens: Fenster bewegt sich smooth, keine Blockade
     
-    // Speichere nur Window-State bei jeder Positionsänderung (schnell)
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    const bounds = mainWindow.getBounds();
-    const validatedBounds = validateAndCorrectWindowBounds({ 
-      x: bounds.x, 
-      y: bounds.y, 
-      width: bounds.width, 
-      height: bounds.height, 
-      windowDecoration: _windowStateCached.windowDecoration 
-    });
-    saveWindowState(validatedBounds);
+    if (moveTimer) clearTimeout(moveTimer);
+    moveTimer = setTimeout(() => {
+      moveTimer = null;
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      const bounds = mainWindow.getBounds();
+      const validatedBounds = validateAndCorrectWindowBounds({ 
+        x: bounds.x, 
+        y: bounds.y, 
+        width: bounds.width, 
+        height: bounds.height, 
+        windowDecoration: _windowStateCached.windowDecoration 
+      });
+      saveWindowState(validatedBounds);
+    }, 500);  // 500ms debounce: Speichert nur nach Verschiebung fertig
   });
 
   mpv.setWindow(mainWindow);
