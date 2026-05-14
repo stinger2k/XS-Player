@@ -3,11 +3,18 @@
  * Vollbild-Player · Rechtsklick-UI · Profil-System
  */
 
+// Immediate test message
+try {
+  if (typeof window !== 'undefined' && window.electronAPI) {
+    window.electronAPI.debugLog('[RENDERER] Module loading started');
+  }
+} catch (e) {}
+
 // ── XMLTV Parser ──────────────────────────────────────────────────────────────
 // Parser-Funktion für xmltv.php-Ausgabe (DOMParser im Renderer)
 function parseXmltv(xmlText) {
   try {
-    const parser = new DOMParser();apply
+    const parser = new DOMParser();
     const doc = parser.parseFromString(xmlText, "application/xml");
     if (!doc || !doc.documentElement || doc.querySelector("parsererror")) {
       throw new Error("XMLTV parse error");
@@ -26,18 +33,33 @@ function parseXmltv(xmlText) {
   }
 }
 
-const apiWorker = new Worker(new URL('./api-worker.js', import.meta.url), { type: 'module' });
+// Safe Worker Loading
+let apiWorker = null;
 const _apiWorkerPromises = new Map();
 let _apiWorkerCounter = 1;
-apiWorker.onmessage = (event) => {
-  const { id, result, error } = event.data;
-  const promise = _apiWorkerPromises.get(id);
-  if (!promise) return;
-  _apiWorkerPromises.delete(id);
-  if (error) promise.reject(new Error(error));
-  else promise.resolve(result);
-};
+
+try {
+  // Use relative path instead of import.meta.url to avoid module resolution issues
+  apiWorker = new Worker('./api-worker.js', { type: 'module' });
+  apiWorker.onmessage = (event) => {
+    const { id, result, error } = event.data;
+    const promise = _apiWorkerPromises.get(id);
+    if (!promise) return;
+    _apiWorkerPromises.delete(id);
+    if (error) promise.reject(new Error(error));
+    else promise.resolve(result);
+  };
+} catch (e) {
+  if (window.electronAPI) {
+    window.electronAPI.debugLog('[RENDERER] Worker init failed: ' + (e?.message || e));
+  }
+  // Continue without worker - callApiWorker will handle it
+}
+
 function callApiWorker(cmd, args) {
+  if (!apiWorker) {
+    return Promise.reject(new Error("API Worker not available"));
+  }
   return new Promise((resolve, reject) => {
     const id = _apiWorkerCounter++;
     _apiWorkerPromises.set(id, { resolve, reject });
@@ -1834,25 +1856,25 @@ function updateRenderOverlayPosition(x = null, y = null, width = null, height = 
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
-debugLog("[BOOT] renderer startup");
+api.debugLog("[BOOT] renderer startup");
 
 (async () => {
-  debugLog("[BOOT] before mpv path check");
+  api.debugLog("[BOOT] before mpv path check");
   try {
     const mpvPath = await api.getMpvPath();
-    debugLog("[MPV] Path: " + mpvPath);
+    api.debugLog("[MPV] Path: " + mpvPath);
   } catch (err) {
-    debugLog("[MPV] getMpvPath failed: " + (err?.message || err));
+    api.debugLog("[MPV] getMpvPath failed: " + (err?.message || err));
   }
 
   let installed = false;
   try {
     installed = await api.isInstalled();
   } catch (err) {
-    debugLog("[MPV] isInstalled failed: " + (err?.message || err));
+    api.debugLog("[MPV] isInstalled failed: " + (err?.message || err));
   }
 
-  debugLog("[MPV] isInstalled: " + installed);
+  api.debugLog("[MPV] isInstalled: " + installed);
   if (!installed) {
     $("mpv-warning").classList.remove("hidden");
     $("mpv-link").addEventListener("click", () => api.openExternal("https://mpv.io/installation/"));
@@ -2031,35 +2053,35 @@ debugLog("[BOOT] renderer startup");
     
     // Auto-Login wenn Standard-Profil vorhanden - Login-Screen wird übersprungen
     if (state.activeProfile) {
-      debugLog("[BOOT] Auto-login mit Standard-Profil: " + state.activeProfile.id + " Name: " + state.activeProfile.name);
+      api.debugLog("[BOOT] Auto-login mit Standard-Profil: " + state.activeProfile.id + " Name: " + state.activeProfile.name);
       const success = await connectWithProfile(state.activeProfile, 15000, true);
-      debugLog("[BOOT] connectWithProfile returned: " + success);
-      debugLog("[BOOT] login-screen.inactive: " + !$("login-screen").classList.contains("active"));
-      debugLog("[BOOT] player-screen.active: " + $("player-screen").classList.contains("active"));
+      api.debugLog("[BOOT] connectWithProfile returned: " + success);
+      api.debugLog("[BOOT] login-screen.inactive: " + !$("login-screen").classList.contains("active"));
+      api.debugLog("[BOOT] player-screen.active: " + $("player-screen").classList.contains("active"));
       if (success) {
-        debugLog("[BOOT] ✓ Auto-login erfolgreich - Player-Screen aktiv");
+        api.debugLog("[BOOT] ✓ Auto-login erfolgreich - Player-Screen aktiv");
       } else {
-        debugLog("[BOOT] ✗ Auto-login fehlgeschlagen - zeige Login-Screen");
+        api.debugLog("[BOOT] ✗ Auto-login fehlgeschlagen - zeige Login-Screen");
         // Falls Auto-Login fehlschlägt: Login-Screen anzeigen
         $("login-screen").classList.add("active");
         $("player-screen").classList.remove("active");
         updateWindowDecorationDragState();
         // Bounds aktualisieren für korrekte Layout-Berechnung
         setTimeout(sendBounds, 50);
-        debugLog("[BOOT] Nach Fehler - login-screen.active: " + $("login-screen").classList.contains("active"));
+        api.debugLog("[BOOT] Nach Fehler - login-screen.active: " + $("login-screen").classList.contains("active"));
       }
     } else {
-      debugLog("[BOOT] Kein Standard-Profil vorhanden, zeige Login-Screen");
+      api.debugLog("[BOOT] Kein Standard-Profil vorhanden, zeige Login-Screen");
       // Keine activeProfile: Login-Screen anzeigen (bereits .active von HTML)
       $("login-screen").classList.add("active");
       $("player-screen").classList.remove("active");
       updateWindowDecorationDragState();
       // Bounds aktualisieren für korrekte Layout-Berechnung
       setTimeout(sendBounds, 50);
-      debugLog("[BOOT] login-screen.active: " + $("login-screen").classList.contains("active"));
+      api.debugLog("[BOOT] login-screen.active: " + $("login-screen").classList.contains("active"));
     }
   } catch (err) {
-    debugLog("[PROFILE] loadProfilesFromDisk failed: " + (err?.message || err));
+    api.debugLog("[PROFILE] loadProfilesFromDisk failed: " + (err?.message || err));
     $("profile-list").innerHTML = '<div style="font-size:12px;color:var(--text2);font-family:var(--mono);padding:4px 0">Profiles could not be loaded</div>';
     $("login-screen").classList.add("active");
     $("player-screen").classList.remove("active");
@@ -4730,7 +4752,7 @@ function findFirstEpisodeInSeries(seriesInfo) {
   return null;
 }
 
-function renderVODList(items, cached = false) {
+async function renderVODList(items, cached = false) {
   const cl=$("ch-list");
   if(!items.length){cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Filme</div>';return;}
   
@@ -4904,7 +4926,7 @@ async function loadSeries() {
   }
 }
 
-function renderSeriesList(items, cached = false) {
+async function renderSeriesList(items, cached = false) {
   const cl=$("ch-list");
   if(!items.length){cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Serien</div>';return;}
   
@@ -5198,7 +5220,7 @@ async function loadRadio() {
 }
 }
 
-function renderRadioList(items, cached = false) {
+async function renderRadioList(items, cached = false) {
   const cl = $("ch-list");
   if (!items.length) {
     cl.innerHTML = '<div class="cat-item" style="color:var(--text2);padding:12px">Keine Radio-Sender</div>';

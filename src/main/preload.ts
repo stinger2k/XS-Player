@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 
-console.log("[PRELOAD] preload.ts module loaded");
+// Log when preload starts
+console.log("[PRELOAD-START] preload.ts starting to execute");
 
 contextBridge.exposeInMainWorld("electronAPI", {
   // MPV
@@ -59,3 +60,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
 });
 
 console.log("[PRELOAD] electronAPI exposed to window.electronAPI");
+
+// EXTREME DEBUG: Send message immediately when preload loads
+try {
+  ipcRenderer.send("renderer:log", "[PRELOAD-LOADED] preload.ts finished, electronAPI exposed");
+} catch (e) {
+  console.error("[PRELOAD] Failed to send startup log:", e);
+}

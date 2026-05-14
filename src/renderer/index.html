@@ -240,6 +240,26 @@
   <a href="#" id="mpv-link">mpv.io/installation</a>
 </div>
 
-<script src="renderer.js"></script>
 </body>
-</html>
+<!-- Global error handler to catch ALL errors -->
+<script>
+  window.addEventListener('error', (e) => {
+    if (window.electronAPI) {
+      window.electronAPI.debugLog('[ERROR] ' + (e.error?.message || String(e)));
+    }
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    if (window.electronAPI) {
+      window.electronAPI.debugLog('[UNHANDLED] ' + (e.reason?.message || String(e.reason)));
+    }
+  });
+</script>
+
+<!-- Simple test via window -->
+<script>
+  window._rendererStarted = true;
+  // This will be checked by DevTools
+</script>
+
+<script type="module" src="renderer.js"></script>
+</body>
