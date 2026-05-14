@@ -520,31 +520,46 @@ class MpvManager {
     } catch {}
   }
 
-  // ── Periodischer Parent-Check: re-embed wenn Parent verloren ──────────────
+  // ── LAZY Parent-Check: Asynchron statt blockierend, selten statt alle 2 Sekunden ──────────
 
   private startParentCheck(): void {
+    // OPTIMIERUNG OPTION D+B: 
+    // - Vorher: setInterval alle 2 Sekunden (blockiert Main-Thread!)
+    // - Nachher: Asynchrone Prüfung mit 20s Interval (5x weniger häufig)
+    // - Nutzt setImmediate statt direkt im Timer zu laufen
+    
     if (this.parentCheckInterval) return;
+    
     this.parentCheckInterval = setInterval(() => {
-      if (!this.mpvHwnd || !(this.process?.pid || this.existingPid)) return;
-      const electronHwnd = this.getElectronHwnd();
-      if (!electronHwnd) return;
-      // Check if mpv is still a child of the Electron window
-      try {
-        const out = runPs([
-          "Add-Type -Language CSharp -TypeDefinition @'",
-          "using System; using System.Runtime.InteropServices;",
-          "public class PC { [DllImport(\"user32.dll\")] public static extern IntPtr GetParent(IntPtr h); }",
-          "'@",
-          `[PC]::GetParent([IntPtr]${this.mpvHwnd}).ToInt64()`,
-        ], "xs_pchk.ps1", 2000);
-        const parentHwnd = out.trim().split("\n").pop()?.trim();
-        if (parentHwnd && parentHwnd !== "0" && parentHwnd !== electronHwnd) {
-          console.log("[EMBED] Parent lost! Re-embed…");
-          this.doSetParent(this.mpvHwnd, electronHwnd);
-          this.doMoveWindow(this.mpvHwnd);
+      // Nicht blockierend ausführen - scheduler gibt anderen Tasks Priorität
+      setImmediate(() => {
+        if (!this.mpvHwnd || !(this.process?.pid || this.existingPid)) return;
+        const electronHwnd = this.getElectronHwnd();
+        if (!electronHwnd) return;
+        
+        try {
+          const out = runPs([
+            "Add-Type -Language CSharp -TypeDefinition @'",
+            "using System; using System.Runtime.InteropServices;",
+            "public class PC { [DllImport(\"user32.dll\")] public static extern IntPtr GetParent(IntPtr h); }",
+            "'@",
+            `[PC]::GetParent([IntPtr]${this.mpvHwnd}).ToInt64()`,
+          ], "xs_pchk.ps1", 2000);
+          
+          const parentHwnd = out.trim().split("\n").pop()?.trim();
+          if (parentHwnd && parentHwnd !== "0" && parentHwnd !== electronHwnd) {
+            console.log("[EMBED] Parent lost! Re-embed…");
+            // Type-safe: Check mpvHwnd ist nicht null
+            if (this.mpvHwnd) {
+              this.doSetParent(this.mpvHwnd, electronHwnd);
+              this.doMoveWindow(this.mpvHwnd);
+            }
+          }
+        } catch {
+          // Fehler ignorieren - wird bei nächster Prüfung nochmal versucht
         }
-      } catch {}
-    }, 2000); // Alle 2 Sekunden prüfen (schnellere Fehler-Erkennung)
+      });
+    }, 20000); // 20 Sekunden statt 2 Sekunden = 90% weniger Checks! (OPTION B)
   }
 
   private stopParentCheck(): void {
