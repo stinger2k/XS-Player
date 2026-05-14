@@ -1798,48 +1798,55 @@ debugLog("[BOOT] renderer startup");
   });
 
   try {
-    await loadProfilesFromDisk();
-    updateLogTabVisibility();
-    const session = loadSession();
+    // OPTIMIERUNG: Parallele Bootstrap-Sequenz statt sequenziell
+    // Lade Profile, Session und IPC-Daten alle gleichzeitig (nicht nacheinander)
+    const [_, session, decorationStateFromMain, boundsFromMain] = await Promise.all([
+      loadProfilesFromDisk(),  // 1. Laden von Profilen
+      Promise.resolve(loadSession()).then(s => { updateLogTabVisibility(); return s; }),  // 2. Session + Log-Tabs
+      api.getWindowDecorationState().catch(() => null),  // 3. IPC: Window-Decoration (optional)
+      api.getWindowBounds().catch(() => null)  // 4. IPC: Window-Bounds (optional, parallel!)
+    ]);
+
     debugLog(`[BOOT] loadSession returned: windowDecoration=${session?.windowDecoration || 'N/A'}`);
     
-    // KRITISCH: Lese aktuellen windowDecoration Status vom Main-Process
-    // Dies ist die "Source of Truth" - sollte mit window-state.json synchron sein
+    // KRITISCH: Nutze IPC-Daten falls verfügbar, sonst localStorage
     try {
-      const decorationStateFromMain = await api.getWindowDecorationState();
-      debugLog(`[BOOT] getWindowDecorationState returned: ${decorationStateFromMain}`);
-      state.windowDecoration = decorationStateFromMain;
-      debugLog(`[BOOT] state.windowDecoration set to: ${state.windowDecoration}`);
+      if (decorationStateFromMain !== null) {
+        debugLog(`[BOOT] getWindowDecorationState returned: ${decorationStateFromMain}`);
+        state.windowDecoration = decorationStateFromMain;
+        debugLog(`[BOOT] state.windowDecoration set to: ${state.windowDecoration}`);
+      } else if (session) {
+        state.windowDecoration = session.windowDecoration !== false;
+        debugLog(`[BOOT] Fallback zu session: state.windowDecoration=${state.windowDecoration}`);
+      }
     } catch (err) {
-      debugLog(`[BOOT] Failed to get windowDecoration from Main-Process, using localStorage: ${err?.message || err}`);
-      // Fallback zu localStorage wenn IPC fehlschlägt
+      debugLog(`[BOOT] Failed to get windowDecoration, using localStorage fallback`);
       if (session) {
         state.windowDecoration = session.windowDecoration !== false;
-        debugLog(`[BOOT] Fallback: state.windowDecoration set to: ${state.windowDecoration}`);
       }
     }
     
     debugLog(`[BOOT] Before updateWindowDecorationDragState: state.windowDecoration=${state.windowDecoration}`);
     updateWindowDecorationDragState();
+    
+    // OPTIMIERUNG: Window-Setup parallel
     if (session) {
       api.setWindowDecoration(state.windowDecoration).catch(() => {});
-      // WICHTIG: Nach Dekoration-Wechsel Bounds neu berechnen
-      // Die Titelleistenhöhe hat sich möglicherweise geändert
       setTimeout(() => sendBounds(), 50);
     }
-    if (session && state.windowBounds) {
-      // WICHTIG: Synchronisiere localStorage mit aktuellen Fenster-Bounds
-      // Main.ts hat die Bounds bereits gesetzt → aktualisiere localStorage um konsistent zu sein
-      api.getWindowBounds().then(bounds => {
-        if (bounds && (bounds.x !== state.windowBounds.x || bounds.y !== state.windowBounds.y || 
-                       bounds.width !== state.windowBounds.width || bounds.height !== state.windowBounds.height)) {
-          // Fenster hat andere Bounds als localStorage → synchronisiere localStorage
-          debugLog(`[BOOT] Syncing windowBounds: stored=(${state.windowBounds.x},${state.windowBounds.y},${state.windowBounds.width}x${state.windowBounds.height}) actual=(${bounds.x},${bounds.y},${bounds.width}x${bounds.height})`);
-          state.windowBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
-          saveSession();
-        }
-      }).catch(() => {});
+    
+    // Sync bounds falls IPC-Daten verfügbar
+    if (session && state.windowBounds && boundsFromMain) {
+      if (boundsFromMain.x !== state.windowBounds.x || boundsFromMain.y !== state.windowBounds.y || 
+          boundsFromMain.width !== state.windowBounds.width || boundsFromMain.height !== state.windowBounds.height) {
+        debugLog(`[BOOT] Syncing windowBounds: stored=(${state.windowBounds.x},${state.windowBounds.y},${state.windowBounds.width}x${state.windowBounds.height}) actual=(${boundsFromMain.x},${boundsFromMain.y},${boundsFromMain.width}x${boundsFromMain.height})`);
+        state.windowBounds = { x: boundsFromMain.x, y: boundsFromMain.y, width: boundsFromMain.width, height: boundsFromMain.height };
+        saveSession();
+      }
     }
+    
+    // Render profiles parallel mit Login-Flow (nicht warten auf Completion)
+    requestAnimationFrame(() => renderProfiles());
     
     // Auto-Login wenn Standard-Profil vorhanden - Login-Screen wird übersprungen
     if (state.activeProfile) {
@@ -1878,8 +1885,9 @@ debugLog("[BOOT] renderer startup");
     updateWindowDecorationDragState();
     // Bounds aktualisieren für korrekte Layout-Berechnung
     setTimeout(sendBounds, 50);
+    // Render profiles auch bei Fehler (mit Fallback)
+    requestAnimationFrame(() => renderProfiles());
   }
-  renderProfiles();
 
   // Close-Buttons
   $("btn-close-sidebar").addEventListener("click", () => {
@@ -3167,29 +3175,136 @@ async function updateChannelEPGAsync(ch) {
   }
 }
 
+// ── Virtual Scrolling für große Kanallisten ────────────────────────────────
+// OPTIMIERUNG: Nur sichtbare Items rendern + Lazy-Load beim Scrollen
+class VirtualChannelScroller {
+  constructor(container, channels, renderFunc) {
+    this.container = container;
+    this.channels = channels;
+    this.renderFunc = renderFunc;
+    this.itemHeight = 64;  // Pixel (estimated .ch-item height)
+    this.bufferSize = 5;   // Extra items above/below viewport for smooth scroll
+    this.rendered = new Set();  // Set of rendered indices
+    this.scrollTimer = null;
+    this.init();
+  }
+
+  init() {
+    // Render initial visible items
+    this.updateVisibleRange();
+    
+    // Scroll event listener mit Debouncing (50ms)
+    this.container.addEventListener("scroll", () => {
+      if (this.scrollTimer) clearTimeout(this.scrollTimer);
+      this.scrollTimer = setTimeout(() => this.updateVisibleRange(), 50);
+    });
+  }
+
+  updateVisibleRange() {
+    if (this.channels.length === 0) return;
+    
+    const scrollTop = this.container.scrollTop;
+    const containerHeight = this.container.clientHeight;
+    
+    // Calculate visible range
+    const startIdx = Math.max(0, Math.floor(scrollTop / this.itemHeight) - this.bufferSize);
+    const endIdx = Math.min(this.channels.length, Math.ceil((scrollTop + containerHeight) / this.itemHeight) + this.bufferSize);
+    
+    // Render missing items in visible range
+    for (let i = startIdx; i < endIdx; i++) {
+      if (!this.rendered.has(i)) {
+        const el = this.renderFunc(this.channels[i], i);
+        if (el) {
+          // Insert oder append basierend auf Position
+          if (i === 0 || !this.container.children[i]) {
+            this.container.appendChild(el);
+          } else {
+            this.container.insertBefore(el, this.container.children[i]);
+          }
+          this.rendered.add(i);
+        }
+      }
+    }
+    
+    // Optional: Remove out-of-view items nach großem Scroll (Memory cleanup)
+    if (this.rendered.size > endIdx - startIdx + 20) {
+      const keysToDelete = [];
+      this.rendered.forEach(idx => {
+        if (idx < startIdx - 10 || idx > endIdx + 10) {
+          keysToDelete.push(idx);
+        }
+      });
+      keysToDelete.forEach(idx => {
+        const el = this.container.children[idx];
+        if (el) el.remove();
+        this.rendered.delete(idx);
+      });
+    }
+  }
+}
+
 async function renderChannels(channels, cached = false) {
-  const cl=$("ch-list");
-  if(!channels.length){cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Kanäle</div>';return;}
+  const cl = $("ch-list");
+  if (!channels.length) {
+    cl.innerHTML = '<div class="cat-item" style="color:var(--text2);padding:12px">Keine Kanäle</div>';
+    return;
+  }
 
-  // 1. Zunächst mit Placeholder rendern
-  await renderChunked(cl, channels, (ch, i) => {
-    const abbr=ch.name.replace(/[^A-Z0-9]/gi,"").slice(0,3).toUpperCase()||"CH";
-    const hue=(ch.stream_id*47)%360;
-    const isPlaying = state.selCh === ch.stream_id;
-    return `<div class="ch-item has-num${isPlaying?" active":""}" data-idx="${i}" data-stream-id="${ch.stream_id}">
-      <span class="ch-num">${isPlaying ? "▶" : ch.num}</span>
-      ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
-      <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now">–</div></div>
-      <div class="live-dot"></div>
-    </div>`;
-  }, 200, cached);
+  // OPTIMIERUNG: Virtual Scrolling für 100+ Kanäle (sonst normales Rendering)
+  if (channels.length > 100) {
+    cl.innerHTML = '';  // Clear container
+    
+    // Render factory function
+    const renderItem = (ch, i) => {
+      const abbr = ch.name.replace(/[^A-Z0-9]/gi, "").slice(0, 3).toUpperCase() || "CH";
+      const hue = (ch.stream_id * 47) % 360;
+      const isPlaying = state.selCh === ch.stream_id;
+      
+      const el = document.createElement("div");
+      el.className = `ch-item has-num${isPlaying ? " active" : ""}`;
+      el.dataset.idx = i;
+      el.dataset.streamId = ch.stream_id;
+      el.innerHTML = `
+        <span class="ch-num">${isPlaying ? "▶" : ch.num}</span>
+        ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
+        <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now">–</div></div>
+        <div class="live-dot"></div>
+      `;
+      el.addEventListener("click", () => selectChannel(state.filtered[+el.dataset.idx]));
+      return el;
+    };
 
-  cl.querySelectorAll(".ch-item").forEach(el=>el.addEventListener("click",()=>selectChannel(state.filtered[+el.dataset.idx])));
-  maybePlaySelectedItem();
+    // Use Virtual Scroller (nur sichtbare Items + Buffer)
+    new VirtualChannelScroller(cl, channels, renderItem);
+    
+    // After virtual list init: async load subtitles
+    requestAnimationFrame(() => {
+      if (_epgStoreReady) {
+        refreshAllChannelSubtitlesChunked(channels);
+      }
+      maybePlaySelectedItem();
+    });
+  } else {
+    // Für kleine Listen (< 100): Normales Chunked Rendering
+    await renderChunked(cl, channels, (ch, i) => {
+      const abbr = ch.name.replace(/[^A-Z0-9]/gi, "").slice(0, 3).toUpperCase() || "CH";
+      const hue = (ch.stream_id * 47) % 360;
+      const isPlaying = state.selCh === ch.stream_id;
+      return `<div class="ch-item has-num${isPlaying ? " active" : ""}" data-idx="${i}" data-stream-id="${ch.stream_id}">
+        <span class="ch-num">${isPlaying ? "▶" : ch.num}</span>
+        ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
+        <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now">–</div></div>
+        <div class="live-dot"></div>
+      </div>`;
+    }, 200, cached);
 
-  // 2. Subtitel in einem Rutsch befüllen (nur sichtbare Channels dieser Kategorie)
-  if (_epgStoreReady) {
-    refreshAllChannelSubtitlesChunked(channels);
+    cl.querySelectorAll(".ch-item").forEach(el => el.addEventListener("click", () => selectChannel(state.filtered[+el.dataset.idx])));
+    maybePlaySelectedItem();
+
+    // Subtitel laden
+    if (_epgStoreReady) {
+      refreshAllChannelSubtitlesChunked(channels);
+    }
   }
 }
 
