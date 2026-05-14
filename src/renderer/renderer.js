@@ -3,13 +3,6 @@
  * Vollbild-Player · Rechtsklick-UI · Profil-System
  */
 
-// Immediate test message
-try {
-  if (typeof window !== 'undefined' && window.electronAPI) {
-    window.electronAPI.debugLog('[RENDERER] Module loading started');
-  }
-} catch (e) {}
-
 // ── XMLTV Parser ──────────────────────────────────────────────────────────────
 // Parser-Funktion für xmltv.php-Ausgabe (DOMParser im Renderer)
 function parseXmltv(xmlText) {
@@ -543,46 +536,12 @@ function maybePlaySelectedItem() {
 }
 
 // Wait for electronAPI (Preload must be completed)
-// Signal to main process that renderer script loaded
-if (window.electronAPI) {
-  // Send a simple message to prove the renderer is running
-  window.electronAPI.debugLog("RENDERER_STARTED_AT_" + new Date().toISOString());
-}
-
-// Immediately show sign of life
-document.body.style.borderTop = "5px solid red"; // Red border to show script is running
-
 const api = window.electronAPI;
 if (!api) {
   document.body.innerHTML = '<div style="color:red;padding:2rem;font-family:monospace">ERROR: electronAPI not available.<br>Preload not loaded?<br>Please restart the app.</div>';
   throw new Error("electronAPI not available - preload failed");
 }
 window.api = api;
-
-// Schreibe Logs in eine Variable zur späteren Diagnose
-const _rendererLogs = [];
-function _addLog(msg) {
-  _rendererLogs.push("[" + new Date().toISOString() + "] " + msg);
-  if (typeof api.debugLog === 'function') {
-    try {
-      api.debugLog(msg);
-    } catch(e) {}
-  }
-  console.log(msg);
-  document.title = "[LOG] " + msg.substring(0, 50); // Auch im Titel anzeigen
-}
-
-_addLog("[RENDERER] Script started - checking api.debugLog");
-if (typeof api.debugLog !== 'function') {
-  _addLog("[RENDERER] WARNING: api.debugLog is not a function!");
-  _addLog("[RENDERER] api.debugLog type: " + typeof api.debugLog);
-  _addLog("[RENDERER] api type: " + typeof api);
-  _addLog("[RENDERER] api keys: " + Object.keys(api || {}).join(", "));
-} else {
-  _addLog("[RENDERER] api.debugLog is available");
-}
-
-api.onDebug(msg => debugLog(msg));
 
 // Debug panel overlay for seeing logs visually
 try {
@@ -1856,25 +1815,19 @@ function updateRenderOverlayPosition(x = null, y = null, width = null, height = 
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
-api.debugLog("[BOOT] renderer startup");
-
 (async () => {
-  api.debugLog("[BOOT] before mpv path check");
   try {
     const mpvPath = await api.getMpvPath();
-    api.debugLog("[MPV] Path: " + mpvPath);
   } catch (err) {
-    api.debugLog("[MPV] getMpvPath failed: " + (err?.message || err));
+    // Silent fail
   }
 
   let installed = false;
   try {
     installed = await api.isInstalled();
   } catch (err) {
-    api.debugLog("[MPV] isInstalled failed: " + (err?.message || err));
+    // Silent fail
   }
-
-  api.debugLog("[MPV] isInstalled: " + installed);
   if (!installed) {
     $("mpv-warning").classList.remove("hidden");
     $("mpv-link").addEventListener("click", () => api.openExternal("https://mpv.io/installation/"));
@@ -2053,35 +2006,26 @@ api.debugLog("[BOOT] renderer startup");
     
     // Auto-Login wenn Standard-Profil vorhanden - Login-Screen wird übersprungen
     if (state.activeProfile) {
-      api.debugLog("[BOOT] Auto-login mit Standard-Profil: " + state.activeProfile.id + " Name: " + state.activeProfile.name);
       const success = await connectWithProfile(state.activeProfile, 15000, true);
-      api.debugLog("[BOOT] connectWithProfile returned: " + success);
-      api.debugLog("[BOOT] login-screen.inactive: " + !$("login-screen").classList.contains("active"));
-      api.debugLog("[BOOT] player-screen.active: " + $("player-screen").classList.contains("active"));
       if (success) {
-        api.debugLog("[BOOT] ✓ Auto-login erfolgreich - Player-Screen aktiv");
+        // Auto-login erfolgreich
       } else {
-        api.debugLog("[BOOT] ✗ Auto-login fehlgeschlagen - zeige Login-Screen");
         // Falls Auto-Login fehlschlägt: Login-Screen anzeigen
         $("login-screen").classList.add("active");
         $("player-screen").classList.remove("active");
         updateWindowDecorationDragState();
         // Bounds aktualisieren für korrekte Layout-Berechnung
         setTimeout(sendBounds, 50);
-        api.debugLog("[BOOT] Nach Fehler - login-screen.active: " + $("login-screen").classList.contains("active"));
       }
     } else {
-      api.debugLog("[BOOT] Kein Standard-Profil vorhanden, zeige Login-Screen");
       // Keine activeProfile: Login-Screen anzeigen (bereits .active von HTML)
       $("login-screen").classList.add("active");
       $("player-screen").classList.remove("active");
       updateWindowDecorationDragState();
       // Bounds aktualisieren für korrekte Layout-Berechnung
       setTimeout(sendBounds, 50);
-      api.debugLog("[BOOT] login-screen.active: " + $("login-screen").classList.contains("active"));
     }
   } catch (err) {
-    api.debugLog("[PROFILE] loadProfilesFromDisk failed: " + (err?.message || err));
     $("profile-list").innerHTML = '<div style="font-size:12px;color:var(--text2);font-family:var(--mono);padding:4px 0">Profiles could not be loaded</div>';
     $("login-screen").classList.add("active");
     $("player-screen").classList.remove("active");
@@ -2252,7 +2196,6 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
   }
 
   try {
-    debugLog("[PROFILE] connectWithProfile profileId=" + profile.id + " auto=" + auto);
     const normalizedUrl = normalizeUrl(profile.url);
     const client = new XtreamClient({ baseUrl: normalizedUrl, username: profile.username, password: profile.password, timeout: 15000 });
     const auth = await withTimeout(client.authenticate(), timeoutMs, "Verbindungstimeout");
