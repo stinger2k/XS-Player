@@ -43,9 +43,6 @@ try {
     else promise.resolve(result);
   };
 } catch (e) {
-  if (window.electronAPI) {
-    window.electronAPI.debugLog('[RENDERER] Worker init failed: ' + (e?.message || e));
-  }
   // Continue without worker - callApiWorker will handle it
 }
 
@@ -543,6 +540,11 @@ if (!api) {
 }
 window.api = api;
 
+// Simple logging function (does not generate debug UI)
+function _addLog(msg) {
+  // Silently log to console for diagnostics
+  console.log(msg);
+}
 
 // ── Image Cache ───────────────────────────────────────────────────────────────
 // Bilder werden direkt per remote-URL angezeigt (sofort sichtbar).
