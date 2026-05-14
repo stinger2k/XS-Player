@@ -1337,36 +1337,36 @@ function createWindow() {
     mpv.syncBoundsFromWindow();
   };
   
-  let moveTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastSavedBounds: { x: number; y: number; width: number; height: number } | null = null;
+  let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+  
+  // Initialisiere mit aktueller Größe um unnötige erste Speicherung zu vermeiden
+  const initialBounds = mainWindow.getBounds();
+  lastSavedBounds = { x: initialBounds.x, y: initialBounds.y, width: initialBounds.width, height: initialBounds.height };
   
   mainWindow.on("resize", () => {
     notify();
-    // Speichere Window-State bei jeder Größenänderung
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    const bounds = mainWindow.getBounds();
-    const validatedBounds = validateAndCorrectWindowBounds({ 
-      x: bounds.x, 
-      y: bounds.y, 
-      width: bounds.width, 
-      height: bounds.height, 
-      windowDecoration: _windowStateCached.windowDecoration 
-    });
-    saveWindowState(validatedBounds);
-  });
-  
-  mainWindow.on("move", () => {
-    // WICHTIG: saveWindowState() NICHT synchron bei jedem move-Event!
-    // fs.writeFileSync() + validateAndCorrectWindowBounds() sind BLOCKIEREND
-    // Beim Fenster-Verschieben: 60 move-Events/sec × fs.writeFileSync = HANG!
-    // 
-    // Debounce 500ms: saveWindowState() wird nur NACH dem Verschieben aufgerufen
-    // Während des Verschiebens: Fenster bewegt sich smooth, keine Blockade
+    // OPTIMIERUNG: Speichere nur wenn sich wirklich etwas geändert hat
+    // Und mit Debounce 1000ms um SSD-Schreibvorgänge zu reduzieren
+    // (Die finale Position wird sowieso beim App-Exit gespeichert)
     
-    if (moveTimer) clearTimeout(moveTimer);
-    moveTimer = setTimeout(() => {
-      moveTimer = null;
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      resizeTimer = null;
       if (!mainWindow || mainWindow.isDestroyed()) return;
+      
       const bounds = mainWindow.getBounds();
+      
+      // Change-Detection: Speichere NUR wenn sich wirklich etwas geändert hat
+      if (lastSavedBounds &&
+          lastSavedBounds.width === bounds.width &&
+          lastSavedBounds.height === bounds.height) {
+        // Keine Größenänderung - skip
+        return;
+      }
+      
+      lastSavedBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+      
       const validatedBounds = validateAndCorrectWindowBounds({ 
         x: bounds.x, 
         y: bounds.y, 
@@ -1375,8 +1375,13 @@ function createWindow() {
         windowDecoration: _windowStateCached.windowDecoration 
       });
       saveWindowState(validatedBounds);
-    }, 500);  // 500ms debounce: Speichert nur nach Verschiebung fertig
+    }, 1000);  // 1000ms debounce: Nur nach Resize-Ende speichern
   });
+  
+  // ENTFERNT: mainWindow.on("move") 
+  // GRUND: Position ist unkritisch. Wird beim App-Exit (before-quit) gespeichert.
+  // Spart ~60 Schreibvorgänge pro Sekunde beim Fenster-Verschieben.
+  // SSD-freundlich: Nur finale Position matters, nicht Zwischenschritte.
 
   mpv.setWindow(mainWindow);
   console.log("[MPV] Pfad: " + findMpv());
