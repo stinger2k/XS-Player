@@ -2533,8 +2533,6 @@ function updateSettingsCheckboxStates() {
   const settingsPanel = $("settings-panel");
   if (!settingsPanel) return;
   
-  console.log("[updateSettingsCheckboxStates] Updating checkbox states");
-  
   // Aktualisiere nur die checked states der bereits existierenden Checkboxes
   settingsPanel.querySelectorAll(".settings-checkbox input[type='checkbox']").forEach(input => {
     const label = input.closest(".settings-checkbox");
@@ -2560,11 +2558,7 @@ function updateSettingsCheckboxStates() {
       shouldBeChecked = Math.abs(state.imageScale - settingItem.scale) < 0.01;
     }
     
-    const oldState = input.checked;
     input.checked = shouldBeChecked;
-    if (settingId === "info" || settingId === "sidebar" || settingId === "window-dec" || settingId === "controls" || settingId === "resume-auto") {
-      console.log(`[updateSettingsCheckboxStates] ${settingId}: ${oldState} → ${shouldBeChecked}`);
-    }
   });
 }
 
@@ -2577,7 +2571,6 @@ function renderSettingsMenu() {
   // Wenn Checkboxes bereits existieren (Panel wurde schon mal gerendert), nur States updaten
   const existingCheckboxes = settingsPanel.querySelectorAll(".settings-checkbox input[type='checkbox']");
   if (existingCheckboxes.length > 0) {
-    console.log(`[renderSettingsMenu] Checkboxes exist (${existingCheckboxes.length}), calling updateSettingsCheckboxStates()`);
     updateSettingsCheckboxStates();
     return;
   }
@@ -3261,8 +3254,45 @@ let _epgStreamId = null;
 let _epgEntries = [];     // Gespeicherte EPG-Daten für Live-Update
 let _epgTimer = null;     // Periodischer Timer für aktive-Zeile-Update
 
-// ── Channel-Subtitle Cache ────────────────────────────────────────────────────
-const _channelSubtitleStore = new Map();  // Map<stream_id, { title, timestamp }>
+// ── Channel-Subtitle Cache (LRU mit Max 100 entries) ────────────────────────
+class LRUSubtitleCache {
+  constructor(maxSize = 100) {
+    this.maxSize = maxSize;
+    this.cache = new Map();
+  }
+  
+  get(streamId) {
+    if (!this.cache.has(streamId)) return null;
+    const entry = this.cache.get(streamId);
+    // Cache-Validität: 60 Sekunden
+    if (Date.now() - entry.timestamp < 60000) {
+      // Move to end (most recently used)
+      this.cache.delete(streamId);
+      this.cache.set(streamId, entry);
+      return entry.title;
+    } else {
+      // Cache expired
+      this.cache.delete(streamId);
+      return null;
+    }
+  }
+  
+  set(streamId, title) {
+    // Entferne old entry falls vorhanden
+    if (this.cache.has(streamId)) {
+      this.cache.delete(streamId);
+    }
+    // Wenn voll: ältesten Eintrag löschen (Map FIFO order)
+    if (this.cache.size >= this.maxSize) {
+      const firstKey = this.cache.keys().next().value;
+      this.cache.delete(firstKey);
+    }
+    // Neuer Eintrag ans Ende
+    this.cache.set(streamId, { title, timestamp: Date.now() });
+  }
+}
+
+const _channelSubtitleStore = new LRUSubtitleCache(100);  // Max 100 entries
 
 function parseXMLTVTime(s) {
   if (!s) return 0;
@@ -3669,27 +3699,14 @@ async function initEPGStore() {
 
 // SCHRITT 3: Chunked-Refresh für Senderlisten-Labels (requestIdleCallback)
 // ────────────────────────────────────────────────────────────────────────────
-// Channel-Subtitle Cache Helpers
+// Channel-Subtitle Cache Helpers (delegiert zu LRU-Cache)
 // ────────────────────────────────────────────────────────────────────────────
 function getChannelSubtitleFromCache(streamId) {
-  const cached = _channelSubtitleStore.get(streamId);
-  if (cached) {
-    // Cache-Validität: 60 Sekunden
-    if (Date.now() - cached.timestamp < 60000) {
-      return cached.title;
-    } else {
-      // Cache ist abgelaufen, entfernen
-      _channelSubtitleStore.delete(streamId);
-    }
-  }
-  return null;
+  return _channelSubtitleStore.get(streamId);
 }
 
 function setChannelSubtitleToCache(streamId, title) {
-  _channelSubtitleStore.set(streamId, {
-    title: title,
-    timestamp: Date.now()
-  });
+  _channelSubtitleStore.set(streamId, title);
 }
 
 // Wenn channels übergeben: nur die (sichtbar in Kategorie)
