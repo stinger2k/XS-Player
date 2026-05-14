@@ -1385,14 +1385,9 @@ if (mpvClickCatcher) {
     
     // Toggle Sidebar nur wenn enabled
     if (state.ui.sidebarEnabled) {
-      // WICHTIG: Rechtsklick-Toggle ändert nur sidebar (sichtbarkeit), NICHT sidebarCollapsed!
-      // sidebarCollapsed wird nur von X-Button verwaltet (Einklappen/Aufklappen)
-      // Toggle = sichtbar/unsichtbar (sidebar flag)
-      // X-Button = eingeklappt/aufgeklappt (sidebarCollapsed flag)
       const sidebarNextVisible = !state.ui.sidebar;
       setUIProtectOverlay("sidebar", sidebarNextVisible);
-      // WICHTIG: saveSession NACH setUI, damit Status gespeichert wird
-      saveSession();
+      debouncedSaveSession();
     }
     
     // Toggle Controls nur wenn enabled
@@ -1408,24 +1403,16 @@ if (mpvClickCatcher) {
       // Rechtsklick-Toggle = unsichtbar/sichtbar (info flag)
       // Tab-Icon-Toggle = eingeklappt/aufgeklappt (infoCollapsed flag)
       const infoNextVisible = !state.ui.info;
-      console.log(`[Toggle-Debug] Info-Panel VOR Toggle: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
-      console.log(`[Toggle-Debug] Info-Panel NEXT: infoNextVisible=${infoNextVisible}`);
-      console.log(`[Toggle-Debug] WICHTIG: infoCollapsed wird NICHT geändert - nur info!`);
-      console.log(`[Toggle-Debug] Info-Panel VOR setUI: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
-      
       setUIProtectOverlay("info", infoNextVisible);
-      console.log(`[Toggle-Debug] Info-Panel NACH setUI: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
-      // WICHTIG: saveSession NACH setUI, damit Status gespeichert wird
-      saveSession();
-      console.log("[Toggle-Debug] Info-Panel: saveSession() aufgerufen, Session gespeichert");
+      // WICHTIG: Nutze debouncedSaveSession() um JSON-Stringify nicht im Hot-Path zu blockieren
+      debouncedSaveSession();
     }
     
     // Toggle OSD nur wenn enabled
     if (state.ui.osdEnabled) {
       const osdNextVisible = !state.ui.osd;
       setUIProtectOverlay("osd", osdNextVisible);
-      // WICHTIG: saveSession NACH setUI, damit Status gespeichert wird
-      saveSession();
+      debouncedSaveSession();
     }
   });
   mpvClickCatcher.addEventListener("contextmenu", e => {
@@ -1477,8 +1464,8 @@ document.addEventListener("keydown", (e) => {
       setUIProtectOverlay("controls", false);
       setUIProtectOverlay("osd", false);
       
-      // Speichere Session
-      saveSession();
+      // Speichere Session (debounced um Hot-Path nicht zu blockieren)
+      debouncedSaveSession();
       renderSettingsMenu();
       
       // Wenn Overlay sichtbar war, stelle sicher dass es sichtbar bleibt
@@ -1512,8 +1499,8 @@ document.addEventListener("keydown", (e) => {
       setUIProtectOverlay("controls", toRestore.controls);
       setUIProtectOverlay("osd", toRestore.osd);
       
-      // Speichere Session + aktualisiere Settings-Menu
-      saveSession();
+      // Speichere Session + aktualisiere Settings-Menu (debounced)
+      debouncedSaveSession();
       renderSettingsMenu();
       
       // Wenn Overlay sichtbar war, stelle sicher dass es sichtbar bleibt
@@ -1892,7 +1879,7 @@ debugLog("[BOOT] renderer startup");
         state.ui.infoCollapsed = true;
         _syncInfoPanelVisibility();      // Sync DOM
         sendBounds();                    // Bounds neu berechnen!
-        saveSession();
+        debouncedSaveSession();
         return;
       }
       // Panel aufgeklappt wenn eingeklappt - aber NUR wenn info=true
@@ -1900,7 +1887,7 @@ debugLog("[BOOT] renderer startup");
         state.ui.infoCollapsed = false;  // Aufklappen
         _syncInfoPanelVisibility();      // Sync DOM
         sendBounds();                    // Bounds neu berechnen!
-        saveSession();
+        debouncedSaveSession();
         return;
       }
       // Panel öffnen falls zu - aber NUR wenn infoEnabled=true (Strict Mode)
@@ -1909,7 +1896,7 @@ debugLog("[BOOT] renderer startup");
         state.ui.infoCollapsed = false;  // Und aufgeklappt
         setUIProtectOverlay("info", true);
         sendBounds();                    // Bounds neu berechnen!
-        saveSession();
+        debouncedSaveSession();
         renderSettingsMenu();
       } else if (!state.ui.info && !state.ui.infoEnabled) {
         return;
@@ -1931,7 +1918,7 @@ debugLog("[BOOT] renderer startup");
         sendBounds();
       }
       
-      saveSession();
+      debouncedSaveSession();
       renderSettingsMenu();  // Konsistenz: Menü aktualisieren
       return;
     }
@@ -1940,7 +1927,7 @@ debugLog("[BOOT] renderer startup");
     state.ui.infoCollapsed = !state.ui.infoCollapsed;
     _syncInfoPanelVisibility();  // Sync DOM mit neuer infoCollapsed Logik
     sendBounds();  // Bounds neu berechnen wenn infoCollapsed sich ändert
-    saveSession();
+    debouncedSaveSession();
     renderSettingsMenu();
   });
   $("btn-switch-profile").addEventListener("click", (e) => {
@@ -2679,7 +2666,7 @@ function renderSettingsMenu() {
           state.showLogTabs = isNowChecked;
           updateLogTabsVisibility();
         }
-        saveSession();
+        debouncedSaveSession();
         renderSettingsMenu();
       } else if (settingItem.type === "font-checkbox") {
         // Schriftgröße ändern
@@ -3170,7 +3157,7 @@ async function selectChannel(ch) {
   state.selCh = ch.stream_id;
   state.selChPerMode[state.mode] = ch.stream_id;
   state.currentEpgChannelId = ch.epg_channel_id || ch.name || null;
-  saveSession();
+  debouncedSaveSession();
   $("overlay-title").textContent = ch.name; $("overlay-sub").textContent = "Startet…";
   
   // OPTIMIERUNG: Nur EINE querySelectorAll statt 3x
