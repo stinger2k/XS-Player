@@ -226,10 +226,11 @@ class MpvManager {
     this.moveTimer = setTimeout(() => {
       this.moveTimer = null;
       if (this.mpvHwnd) {
-        console.log("[MPV] applyBounds vp=", JSON.stringify(this.vp));
+        // Debug-Log entfernt: console.log verursacht Hängenbleiben beim schnellen Verschieben
+        // [MPV] applyBounds vp= {...} trigger zu viele Kontextwechsel zwischen V8 + System
         this.doMoveWindow(this.mpvHwnd);
       }
-    }, 10);
+    }, 50);  // ← Erhöht von 10ms auf 50ms um PowerShell-Aufrufe zu debounce
   }
 
   // ── Cancellable sleep (aborts immediately if initAbort is signaled) ─────
