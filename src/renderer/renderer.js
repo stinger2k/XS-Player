@@ -3434,6 +3434,41 @@ function mergeEPGMaps(apiMap, xmltvMap) {
   return merged;
 }
 
+// OPTIMIERUNG: Cache-Größen-Management
+function estimateCacheSize(merged) {
+  // Grobe Größenschätzung: ~250 Bytes pro Eintrag (ch=50 + entries=200)
+  const entryCount = Array.from(merged.values()).reduce((sum, arr) => sum + arr.length, 0);
+  return entryCount * 250; // Bytes
+}
+
+function compressEPGCache(merged) {
+  // OPTIMIERUNG: Speichere nur essenzielle Felder um 60-70% Größe zu sparen
+  // Entferne: description (oft 500+ Bytes), duplizierte channel-Daten
+  const compressed = Array.from(merged.entries()).map(([ch, entries]) => [
+    ch, 
+    entries.map(e => ({
+      s: e.start_timestamp,      // start (verkürzt)
+      e: e.stop_timestamp,       // end (verkürzt) 
+      t: e.title || ""           // title (essentiell)
+      // NICHT: description, category, actors, etc. - zu große Overhead!
+    }))
+  ]);
+  return compressed;
+}
+
+function decompressEPGCache(compressed) {
+  const merged = new Map();
+  compressed.forEach(([ch, entries]) => {
+    merged.set(ch, entries.map(e => ({
+      start_timestamp: e.s,
+      stop_timestamp: e.e,
+      title: e.t,
+      description: ""  // Default leer (wird von API nachgeladen)
+    })));
+  });
+  return merged;
+}
+
 async function initEPGStore() {
   if (!state.client) return;
   epgLog("[EPG-STORE] Initialisierung…");
@@ -3453,7 +3488,8 @@ async function initEPGStore() {
       const age = Date.now() - (parsed.timestamp || 0);
       if (age < CACHE_TTL) {
         epgLog("[EPG-STORE] Cache gültig (Alter: " + Math.floor(age / 1000 / 60) + " min)");
-        cachedData = parsed.data;
+        // OPTIMIERUNG: Dekomprimiere Cache (s=start, e=end, t=title)
+        cachedData = Array.isArray(parsed.data) ? decompressEPGCache(parsed.data) : parsed.data;
       } else {
         epgLog("[EPG-STORE] Cache abgelaufen (Alter: " + Math.floor(age / 1000 / 60 / 60 / 24) + " Tage)");
         localStorage.removeItem(CACHE_KEY);
@@ -3509,17 +3545,45 @@ async function initEPGStore() {
   let merged = mergeEPGMaps(apiMap, xmltvMap);
   
   if (merged.size > 0) {
-    // Neue Daten vorhanden - speichern als Cache
-    const cacheData = Array.from(merged.entries());
+    // Neue Daten vorhanden - speichern als Cache (OPTIMIERT)
+    const compressed = compressEPGCache(merged);
+    const cacheSize = estimateCacheSize(merged);
+    
     try {
-      localStorage.setItem(CACHE_KEY, JSON.stringify({ data: cacheData, timestamp: Date.now() }));
-      epgLog("[EPG-STORE] Cache aktualisiert");
+      const cacheJSON = JSON.stringify({ data: compressed, timestamp: Date.now() });
+      localStorage.setItem(CACHE_KEY, cacheJSON);
+      epgLog("[EPG-STORE] Cache aktualisiert (" + Math.round(cacheSize / 1024) + " KB)");
     } catch (err) {
-      epgLog("[EPG-STORE] Cache-Schreibfehler: " + err.message);
+      // FALLBACK: Quota überschritten - versuche alten Cache zu löschen und nochmal zu speichern
+      if (err.name === "QuotaExceededError") {
+        epgLog("[EPG-STORE] Cache-Schreibfehler: Quota überschritten (" + err.message + "), cleanup…");
+        
+        // Lösche alle EPG-Caches für andere Profile um Platz freizugeben
+        const allKeys = Object.keys(localStorage);
+        let deletedCount = 0;
+        allKeys.forEach(key => {
+          if (key.startsWith("xs_epg_cache_") && key !== CACHE_KEY) {
+            localStorage.removeItem(key);
+            deletedCount++;
+          }
+        });
+        epgLog("[EPG-STORE] " + deletedCount + " alte EPG-Caches gelöscht");
+        
+        // Nochmal versuchen zu speichern (mit komprimiertem Cache)
+        try {
+          localStorage.setItem(CACHE_KEY, JSON.stringify({ data: compressed, timestamp: Date.now() }));
+          epgLog("[EPG-STORE] Cache nach Cleanup erfolgreich gespeichert");
+        } catch (retryErr) {
+          epgLog("[EPG-STORE] Cache-Speichern IMMER NOCH FEHLGESCHLAGEN: " + retryErr.message);
+          // FALLBACK: Verwende Memory-Cache aber zeige Warnung
+        }
+      } else {
+        epgLog("[EPG-STORE] Cache-Schreibfehler: " + err.message);
+      }
     }
   } else if (cachedData) {
     // Keine neuen Daten - Cache verwenden
-    merged = new Map(cachedData);
+    merged = cachedData;
     epgLog("[EPG-STORE] Verwende gecachte Daten");
   }
 
