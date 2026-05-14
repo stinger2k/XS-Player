@@ -543,49 +543,6 @@ if (!api) {
 }
 window.api = api;
 
-// Debug panel overlay for seeing logs visually
-try {
-  const debugPanel = document.createElement('div');
-  debugPanel.id = 'debug-panel';
-  debugPanel.style.cssText = `
-    position: fixed; top: 0; left: 0; right: 0; height: 200px; 
-    background: #000; color: #0f0; font-family: monospace; font-size: 10px;
-    overflow-y: auto; z-index: 10000; border-bottom: 2px solid #0f0;
-    padding: 4px; opacity: 0.8;
-  `;
-  document.documentElement.appendChild(debugPanel);
-
-  function updateDebugPanel() {
-    const html = _rendererLogs.slice(-20).map(l => {
-      const escaped = l.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[m]));
-      return '<div>' + escaped + '</div>';
-    }).join('');
-    debugPanel.innerHTML = html;
-    debugPanel.scrollTop = debugPanel.scrollHeight;
-  }
-
-  const originalAddLog = _addLog;
-  _addLog = function(msg) {
-    originalAddLog(msg);
-    updateDebugPanel();
-  };
-  
-  _addLog("[RENDERER] Debug panel initialized");
-} catch (e) {
-  console.error("[RENDERER] Debug panel initialization failed:", e.message);
-}
-
-window.addEventListener("error", (event) => {
-  _addLog("[GLOBAL ERROR] " + (event.message || "Unknown error"));
-  console.error("[GLOBAL ERROR]", event.message, event.error);
-  const loginError = $("login-error");
-  if (loginError) loginError.textContent = event.message || "An unexpected error occurred";
-});
-window.addEventListener("unhandledrejection", (event) => {
-  console.error("[UNHANDLED REJECTION]", event.reason);
-  const loginError = $("login-error");
-  if (loginError) loginError.textContent = (event.reason && event.reason.message) ? event.reason.message : "Unhandled rejection";
-});
 
 // ── Image Cache ───────────────────────────────────────────────────────────────
 // Bilder werden direkt per remote-URL angezeigt (sofort sichtbar).
