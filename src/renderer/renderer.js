@@ -1941,7 +1941,7 @@ function updateRenderOverlayPosition(x = null, y = null, width = null, height = 
       }
     }
     
-    debugLog(`[BOOT] Before updateWindowDecorationDragState: state.windowDecoration=${state.windowDecoration}`);
+    console.log(`[BOOT] Before updateWindowDecorationDragState: state.windowDecoration=${state.windowDecoration}`);
     updateWindowDecorationDragState();
     
     // OPTIMIERUNG: Window-Setup parallel
@@ -1954,7 +1954,7 @@ function updateRenderOverlayPosition(x = null, y = null, width = null, height = 
     if (session && state.windowBounds && boundsFromMain) {
       if (boundsFromMain.x !== state.windowBounds.x || boundsFromMain.y !== state.windowBounds.y || 
           boundsFromMain.width !== state.windowBounds.width || boundsFromMain.height !== state.windowBounds.height) {
-        debugLog(`[BOOT] Syncing windowBounds: stored=(${state.windowBounds.x},${state.windowBounds.y},${state.windowBounds.width}x${state.windowBounds.height}) actual=(${boundsFromMain.x},${boundsFromMain.y},${boundsFromMain.width}x${boundsFromMain.height})`);
+        console.log(`[BOOT] Syncing windowBounds: stored=(${state.windowBounds.x},${state.windowBounds.y},${state.windowBounds.width}x${state.windowBounds.height}) actual=(${boundsFromMain.x},${boundsFromMain.y},${boundsFromMain.width}x${boundsFromMain.height})`);
         state.windowBounds = { x: boundsFromMain.x, y: boundsFromMain.y, width: boundsFromMain.width, height: boundsFromMain.height };
         saveSession();
       }
