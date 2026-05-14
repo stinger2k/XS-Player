@@ -2874,13 +2874,17 @@ async function loadLiveChannels() {
 function renderCats(cats) {
   const allCatId = "";
   const activeCatId = state.selCat || allCatId;
-  $("cat-list").innerHTML =
+  const catList = $("cat-list");
+  catList.innerHTML =
     `<div class="cat-item${activeCatId === allCatId ? " active" : ""}" data-id="">Alle (${state.channels.length})</div>` +
     cats.map(c => `<div class="cat-item${activeCatId === c.category_id ? " active" : ""}" data-id="${c.category_id}">${c.category_name}</div>`).join("");
 
-  $("cat-list").querySelectorAll(".cat-item").forEach(el => {
+  // OPTIMIERUNG: Cache querySelectorAll Resultat um nicht bei jedem Click zu querien
+  const catItems = catList.querySelectorAll(".cat-item");
+  catItems.forEach(el => {
     el.addEventListener("click", () => {
-      $("cat-list").querySelectorAll(".cat-item").forEach(x => x.classList.remove("active"));
+      // Entferne active von allen cat-items
+      catItems.forEach(x => x.classList.remove("active"));
       el.classList.add("active");
       const id = el.dataset.id;
       state.selCat  = id || null;
@@ -3229,9 +3233,18 @@ async function selectChannel(ch) {
   state.currentEpgChannelId = ch.epg_channel_id || ch.name || null;
   saveSession();
   $("overlay-title").textContent = ch.name; $("overlay-sub").textContent = "Startet…";
-  $("ch-list").querySelectorAll(".ch-item").forEach(el => el.classList.remove("active"));
+  
+  // OPTIMIERUNG: Nur EINE querySelectorAll statt 3x
+  const chList = $("ch-list");
+  const chItems = chList.querySelectorAll(".ch-item");
+  
+  // Entferne active von allen in einem Durchlauf
+  chItems.forEach(el => el.classList.remove("active"));
+  
+  // Finde und aktiviere das neue aktive Element
   const idx = state.filtered.findIndex(c => c.stream_id === ch.stream_id);
-  const activeEl = $("ch-list").querySelectorAll(".ch-item")[idx];
+  const activeEl = chItems[idx];
+  
   if (activeEl) {
     activeEl.classList.add("active");
     // EPG-Titel sofort in Label schreiben falls Store bereits bereit
@@ -4308,11 +4321,15 @@ function renderVODList(items, cached = false) {
       <div class="ch-info"><div class="ch-name">${v.name}</div><div class="ch-now">${v.container_extension?.toUpperCase()||"VOD"} · ${ratingLabel}</div></div>
     </div>`;
   }, 200, cached).then(() => {
-    cl.querySelectorAll(".ch-item").forEach(el=>{
+    // OPTIMIERUNG: Cache querySelectorAll Resultat
+    const chItems = cl.querySelectorAll(".ch-item");
+    
+    chItems.forEach(el=>{
       el.addEventListener("click",async(e)=>{
         if (e.target.closest(".vod-play-button")) return;
         const v=state.filtered[+el.dataset.idx];
-        cl.querySelectorAll(".ch-item").forEach(x=>x.classList.remove("active"));
+        // Verwende gecachte chItems statt neuer querySelectorAll
+        chItems.forEach(x=>x.classList.remove("active"));
         // NICHT als aktiv markieren beim Cover-Klick (nur Info zeigen)
         // el.classList.add("active");  <- ENTFERNT
         state.selCh = null;  // Nicht speichern - nur Info anzeigen
@@ -4336,7 +4353,8 @@ function renderVODList(items, cached = false) {
         playBtn.addEventListener("click", (e)=>{
           e.stopPropagation();
           const v=state.filtered[+el.dataset.idx];
-          cl.querySelectorAll(".ch-item").forEach(x=>x.classList.remove("active"));
+          // Verwende gecachte chItems statt neuer querySelectorAll
+          chItems.forEach(x=>x.classList.remove("active"));
           el.classList.add("active");
           state.selCh = v.stream_id;
           state.selChPerMode[state.mode] = v.stream_id;
@@ -4403,11 +4421,15 @@ function renderSeriesList(items, cached = false) {
       <span style="color:var(--text2);font-size:11px;padding-right:4px">${isPlaying ? "▶" : ""}</span>
     </div>`;
   }, 200, cached).then(() => {
-    cl.querySelectorAll(".ch-item[data-type='series']").forEach(el=>{
+    // OPTIMIERUNG: Cache querySelectorAll Resultat
+    const seriesItems = cl.querySelectorAll(".ch-item[data-type='series']");
+    
+    seriesItems.forEach(el=>{
       el.addEventListener("click",async(e)=>{
         if (e.target.closest(".vod-play-button")) return;
         const s = state.filtered[+el.dataset.idx];
-        cl.querySelectorAll(".ch-item[data-type='series']").forEach(x=>x.classList.remove("active"));
+        // Verwende gecachte seriesItems statt neuer querySelectorAll
+        seriesItems.forEach(x=>x.classList.remove("active"));
         // NICHT als aktiv markieren beim Cover-Klick (nur Info zeigen)
         // el.classList.add("active");  <- ENTFERNT
         state.selSeriesId = String(s.series_id);
@@ -4425,7 +4447,8 @@ function renderSeriesList(items, cached = false) {
         playBtn.addEventListener("click", (e)=>{
           e.stopPropagation();
           const s = state.filtered[+el.dataset.idx];
-          cl.querySelectorAll(".ch-item[data-type='series']").forEach(x=>x.classList.remove("active"));
+          // Verwende gecachte seriesItems statt neuer querySelectorAll
+          seriesItems.forEach(x=>x.classList.remove("active"));
           el.classList.add("active");
           epgLog("[PLAY] series: " + s.name);
           openSeries(s);
@@ -4645,9 +4668,12 @@ async function selectRadio(ch) {
   $("overlay-sub").textContent   = "♪ Radio · AAC · GPU-Audio";
   $("osd-channel").textContent   = "♪  " + ch.name;
 
-  $("ch-list").querySelectorAll(".ch-item").forEach(el => el.classList.remove("active"));
+  // OPTIMIERUNG: Nur EINE querySelectorAll statt 2x
+  const chList = $("ch-list");
+  const chItems = chList.querySelectorAll(".ch-item");
+  chItems.forEach(el => el.classList.remove("active"));
   const idx = state.filtered.findIndex(c => c.stream_id === ch.stream_id);
-  $("ch-list").querySelectorAll(".ch-item")[idx]?.classList.add("active");
+  chItems[idx]?.classList.add("active");
 
   $("inf-codec").textContent = "Audio-Only";
   $("inf-audio").textContent = "AAC / MP3";
