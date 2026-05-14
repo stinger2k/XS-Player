@@ -333,13 +333,14 @@ class MpvManager {
       "  [DllImport(\"user32.dll\")] public static extern int GetClassName(IntPtr h, StringBuilder s, int m);",
       "}",
       "'@",
-      // Collect all mpv.exe PIDs (WinGet-Shim has different PID than spawn)
-      `$mpvPids = @(${pid}) + @(Get-Process -Name mpv -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)`,
+      // Only accept windows that belong to the EXACT started mpv process (exact PID matching)
+      // Do NOT accept other mpv instances — prevents embedding wrong window if user opened mpv elsewhere
+      `$targetPid = ${pid}`,
       "$result = 0",
       "$cb = [WF+EP]{ param($h,$l)",
       "  if ([WF]::IsWindowVisible($h)) {",
       "    $p=[uint32]0; [WF]::GetWindowThreadProcessId($h,[ref]$p)|Out-Null",
-      "    if ($script:mpvPids -contains [int]$p) {",
+      "    if ([int]$p -eq $script:targetPid) {",
       // Check class: mpv uses its own window class, never "Chrome_WidgetWin"
       "      $cls=New-Object System.Text.StringBuilder(256)",
       "      [WF]::GetClassName($h,$cls,256)|Out-Null",
@@ -519,7 +520,7 @@ class MpvManager {
           this.doMoveWindow(this.mpvHwnd);
         }
       } catch {}
-    }, 6000); // Alle 6s prüfen
+    }, 2000); // Alle 2 Sekunden prüfen (schnellere Fehler-Erkennung)
   }
 
   private stopParentCheck(): void {
@@ -911,9 +912,22 @@ class MpvManager {
       console.log("[MPV] play: re-embed needed");
       const electronHwnd = this.getElectronHwnd();
       if (electronHwnd) {
-        this.doSetParent(this.mpvHwnd, electronHwnd);
-        this.doMoveWindow(this.mpvHwnd);
-        this.embedded = true;
+        try {
+          this.doSetParent(this.mpvHwnd, electronHwnd);
+          this.doMoveWindow(this.mpvHwnd);
+          this.embedded = true;
+          console.log("[MPV] play: ✓ Re-Embed erfolgreich!");
+        } catch (err) {
+          console.error("[MPV] play: ✗ Re-Embed fehlgeschlagen!", err instanceof Error ? err.message : String(err));
+          this._playing = false;
+          this.emit("mpv:error", { message: "Fenster-Einbettung fehlgeschlagen - Stream nicht verfügbar" });
+          return;  // ← KRITISCH: Stoppe hier, sende keine IPC-Befehle!
+        }
+      } else {
+        console.error("[MPV] play: Electron HWND konnte nicht ermittelt werden");
+        this._playing = false;
+        this.emit("mpv:error", { message: "Electron-Fenster nicht verfügbar" });
+        return;
       }
     }
 
