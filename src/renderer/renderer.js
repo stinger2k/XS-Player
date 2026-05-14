@@ -2216,6 +2216,18 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
 
     initEPGStore().catch(err => console.warn("[EPG-STORE] init failed", err));
 
+    // KRITISCH: Initialisiere mpv ERST nach erfolgreicher Anmeldung
+    // Das verhindert Race Condition bei App-Start (mpv wartet auf Login-Screen)
+    try {
+      const mpvResult = await api.initMpv();
+      debugLog("[LOGIN] mpv initialized: " + (mpvResult.success ? "OK" : "FAILED"));
+      if (!mpvResult.success) {
+        console.error("[LOGIN] mpv init failed:", mpvResult.message);
+      }
+    } catch (err) {
+      console.error("[LOGIN] api.initMpv() failed:", err.message || err);
+    }
+
     (async () => {
       try {
         await api.showMpv();

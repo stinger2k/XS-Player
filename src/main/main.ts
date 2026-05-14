@@ -1194,6 +1194,7 @@ class MpvManager {
 
 const mpv = new MpvManager();
 let mainWindow: BrowserWindow | null = null;
+let mpvInitialized = false;  // Flag to prevent double-init of mpv
 
 const _originalMainLog = console.log.bind(console);
 const _originalMainWarn = console.warn.bind(console);
@@ -1358,8 +1359,8 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
   mainWindow.once("ready-to-show", () => {
     mainWindow!.show();
-    // mpv persistent starten und einbetten
-    mpv.init();
+    // WICHTIG: mpv.init() wird NICHT hier aufgerufen!
+    // mpv wird erst nach erfolgreicher Anmeldung initialisiert (renderer → app:initMpv)
   });
   mainWindow.on("closed", async () => { 
     // Sofort mpv.quit() aufrufen und dann app.quit()
@@ -1597,6 +1598,26 @@ ipcMain.handle("profiles:setActive", (_, id: string) => {
   if (i >= 0) s.profiles[i].lastUsed = Date.now();
   saveProfiles(s);
 });
+
+// ─── KRITISCH: mpv wird erst nach erfolgreicher Renderer-Anmeldung initialisiert ───
+ipcMain.handle("app:initMpv", async () => {
+  if (mpvInitialized) {
+    console.log("[MPV] app:initMpv called but already initialized - skipping");
+    return { success: true, message: "Already initialized" };
+  }
+  console.log("[MPV] app:initMpv called from renderer - initializing mpv now");
+  mpvInitialized = true;
+  try {
+    await mpv.init();
+    return { success: true, message: "mpv initialized successfully" };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[MPV] app:initMpv failed:", msg);
+    mpvInitialized = false; // Reset flag on error
+    return { success: false, message: msg };
+  }
+});
+
 ipcMain.handle("shell:openExternal", (_, url: string) => shell.openExternal(url));
 ipcMain.handle("window:toggleDecoration", () => mpv.toggleWindowDecorations());
 ipcMain.handle("window:setDecoration", (_, enabled: boolean) => {

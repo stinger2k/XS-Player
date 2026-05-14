@@ -47,5 +47,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   profilesDelete:    (id: string)              => ipcRenderer.invoke("profiles:delete", id),
   profilesSetActive: (id: string)              => ipcRenderer.invoke("profiles:setActive", id),
 
+  // App Control
+  initMpv:           ()                        => ipcRenderer.invoke("app:initMpv"),
+
   removeAllListeners: (ch: string) => ipcRenderer.removeAllListeners(ch),
 });
