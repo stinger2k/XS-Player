@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 
+console.log("[PRELOAD] preload.ts module loaded");
+
 contextBridge.exposeInMainWorld("electronAPI", {
   // MPV
   play:         (url: string, title: string) => ipcRenderer.invoke("mpv:play", url, title),
@@ -49,6 +51,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // App Control
   initMpv:           ()                        => ipcRenderer.invoke("app:initMpv"),
+  
+  // Logging
+  debugLog:          (msg: string)             => ipcRenderer.send("renderer:log", msg),
 
   removeAllListeners: (ch: string) => ipcRenderer.removeAllListeners(ch),
 });
+
+console.log("[PRELOAD] electronAPI exposed to window.electronAPI");

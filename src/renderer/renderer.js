@@ -521,15 +521,81 @@ function maybePlaySelectedItem() {
 }
 
 // Wait for electronAPI (Preload must be completed)
+// Signal to main process that renderer script loaded
+if (window.electronAPI) {
+  // Send a simple message to prove the renderer is running
+  window.electronAPI.debugLog("RENDERER_STARTED_AT_" + new Date().toISOString());
+}
+
+// Immediately show sign of life
+document.body.style.borderTop = "5px solid red"; // Red border to show script is running
+
 const api = window.electronAPI;
 if (!api) {
   document.body.innerHTML = '<div style="color:red;padding:2rem;font-family:monospace">ERROR: electronAPI not available.<br>Preload not loaded?<br>Please restart the app.</div>';
   throw new Error("electronAPI not available - preload failed");
 }
 window.api = api;
+
+// Schreibe Logs in eine Variable zur späteren Diagnose
+const _rendererLogs = [];
+function _addLog(msg) {
+  _rendererLogs.push("[" + new Date().toISOString() + "] " + msg);
+  if (typeof api.debugLog === 'function') {
+    try {
+      api.debugLog(msg);
+    } catch(e) {}
+  }
+  console.log(msg);
+  document.title = "[LOG] " + msg.substring(0, 50); // Auch im Titel anzeigen
+}
+
+_addLog("[RENDERER] Script started - checking api.debugLog");
+if (typeof api.debugLog !== 'function') {
+  _addLog("[RENDERER] WARNING: api.debugLog is not a function!");
+  _addLog("[RENDERER] api.debugLog type: " + typeof api.debugLog);
+  _addLog("[RENDERER] api type: " + typeof api);
+  _addLog("[RENDERER] api keys: " + Object.keys(api || {}).join(", "));
+} else {
+  _addLog("[RENDERER] api.debugLog is available");
+}
+
 api.onDebug(msg => debugLog(msg));
 
+// Debug panel overlay for seeing logs visually
+try {
+  const debugPanel = document.createElement('div');
+  debugPanel.id = 'debug-panel';
+  debugPanel.style.cssText = `
+    position: fixed; top: 0; left: 0; right: 0; height: 200px; 
+    background: #000; color: #0f0; font-family: monospace; font-size: 10px;
+    overflow-y: auto; z-index: 10000; border-bottom: 2px solid #0f0;
+    padding: 4px; opacity: 0.8;
+  `;
+  document.documentElement.appendChild(debugPanel);
+
+  function updateDebugPanel() {
+    const html = _rendererLogs.slice(-20).map(l => {
+      const escaped = l.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[m]));
+      return '<div>' + escaped + '</div>';
+    }).join('');
+    debugPanel.innerHTML = html;
+    debugPanel.scrollTop = debugPanel.scrollHeight;
+  }
+
+  const originalAddLog = _addLog;
+  _addLog = function(msg) {
+    originalAddLog(msg);
+    updateDebugPanel();
+  };
+  
+  _addLog("[RENDERER] Debug panel initialized");
+} catch (e) {
+  console.error("[RENDERER] Debug panel initialization failed:", e.message);
+}
+
 window.addEventListener("error", (event) => {
+  _addLog("[GLOBAL ERROR] " + (event.message || "Unknown error"));
   console.error("[GLOBAL ERROR]", event.message, event.error);
   const loginError = $("login-error");
   if (loginError) loginError.textContent = event.message || "An unexpected error occurred";
@@ -844,6 +910,18 @@ function _ts() {
   const d = new Date();
   return d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
     + "." + String(d.getMilliseconds()).padStart(3, "0");
+}
+
+// MOVED HERE: debugLog() Funktion - wurde später definiert und verursachte ReferenceError beim BOOT
+function debugLog(msg) {
+  if (!msg || typeof msg !== "string") return;
+  const trimmed = msg.trim();
+  if (!trimmed || trimmed === _lastDebugLogMessage) return;
+  _lastDebugLogMessage = trimmed;
+  const line = `[${_ts()}] ${trimmed}`;
+  _debugLogBuffer.push(line);
+  if (_debugLogBuffer.length > 1000) _debugLogBuffer.shift();
+  if (state.activePanel === "debug-log") _refreshDebugLog();
 }
 
 function rLog(...args) {
@@ -1916,20 +1994,14 @@ debugLog("[BOOT] renderer startup");
       api.getWindowBounds().catch(() => null)  // 4. IPC: Window-Bounds (optional, parallel!)
     ]);
 
-    debugLog(`[BOOT] loadSession returned: windowDecoration=${session?.windowDecoration || 'N/A'}`);
-    
     // KRITISCH: Nutze IPC-Daten falls verfügbar, sonst localStorage
     try {
       if (decorationStateFromMain !== null) {
-        debugLog(`[BOOT] getWindowDecorationState returned: ${decorationStateFromMain}`);
         state.windowDecoration = decorationStateFromMain;
-        debugLog(`[BOOT] state.windowDecoration set to: ${state.windowDecoration}`);
       } else if (session) {
         state.windowDecoration = session.windowDecoration !== false;
-        debugLog(`[BOOT] Fallback zu session: state.windowDecoration=${state.windowDecoration}`);
       }
     } catch (err) {
-      debugLog(`[BOOT] Failed to get windowDecoration, using localStorage fallback`);
       if (session) {
         state.windowDecoration = session.windowDecoration !== false;
       }
@@ -2384,27 +2456,30 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
 // ── Profile ───────────────────────────────────────────────────────────────────
 
 async function loadProfilesFromDisk() {
-  debugLog("[PROFILE] loadProfilesFromDisk");
+  _addLog("[PROFILE] loadProfilesFromDisk called");
   let store = { profiles: [], activeProfileId: null };
   try {
+    _addLog("[PROFILE] Calling api.profilesLoad()");
     const result = await api.profilesLoad();
+    _addLog("[PROFILE] api.profilesLoad() returned: " + JSON.stringify(result).substring(0, 200));
     if (result && Array.isArray(result.profiles)) {
       store = {
         profiles: Array.isArray(result.profiles) ? result.profiles : [],
         activeProfileId: result.activeProfileId || null,
       };
+      _addLog("[PROFILE] Loaded " + store.profiles.length + " profiles from result");
     } else {
-      debugLog("[PROFILE] profilesLoad returned invalid data");
+      _addLog("[PROFILE] profilesLoad returned invalid data: " + typeof result);
     }
   } catch (err) {
-    debugLog("[PROFILE] profilesLoad failed: " + (err?.message || err));
+    _addLog("[PROFILE] profilesLoad failed: " + (err?.message || err));
     // Legacy fallback: localStorage-based profiles (vorherige Version)
     try {
       const saved = localStorage.getItem("xtream-profiles");
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && Array.isArray(parsed.profiles)) {
-          debugLog("[PROFILE] localStorage fallback profiles loaded " + parsed.profiles.length);
+          _addLog("[PROFILE] localStorage fallback profiles loaded " + parsed.profiles.length);
           store = {
             profiles: parsed.profiles,
             activeProfileId: parsed.activeProfileId || null,
@@ -2412,7 +2487,7 @@ async function loadProfilesFromDisk() {
         }
       }
     } catch (err2) {
-      debugLog("[PROFILE] localStorage fallback failed: " + (err2?.message || err2));
+      _addLog("[PROFILE] localStorage fallback failed: " + (err2?.message || err2));
     }
   }
 
@@ -2424,8 +2499,8 @@ async function loadProfilesFromDisk() {
     await api.profilesSetActive(state.activeProfile.id);
   }
 
-  debugLog("[PROFILE] loaded " + state.profiles.length + " profiles");
-  debugLog("[PROFILE] activeProfile: " + (state.activeProfile ? state.activeProfile.id + " (" + state.activeProfile.name + ")" : "NONE"));
+  _addLog("[PROFILE] loaded " + state.profiles.length + " profiles");
+  _addLog("[PROFILE] activeProfile: " + (state.activeProfile ? state.activeProfile.id + " (" + state.activeProfile.name + ")" : "NONE"));
   renderProfiles();
 
   if (state.activeProfile) {
@@ -2439,11 +2514,17 @@ async function loadProfilesFromDisk() {
 }
 
 function renderProfiles() {
+  _addLog("[PROFILE] renderProfiles() called with " + state.profiles.length + " profiles");
   const profileList = $("profile-list");
+  if (!profileList) {
+    _addLog("[PROFILE] ERROR: profile-list element not found in DOM");
+    return;
+  }
   if (!state.profiles.length) {
     profileList.innerHTML = '<div style="font-size:12px;color:var(--text2);font-family:var(--mono);padding:4px 0">Noch keine Profile — neues anlegen</div>';
     return;
   }
+  _addLog("[PROFILE] Rendering " + state.profiles.length + " profiles to DOM");
   profileList.innerHTML = state.profiles
     .sort((a, b) => b.lastUsed - a.lastUsed)
     .map(p => `
@@ -5441,16 +5522,6 @@ function mpvLog(msg) {
   if (!_logPausedState["log"]) _refreshMpvLog();
 }
 
-function debugLog(msg) {
-  if (!msg || typeof msg !== "string") return;
-  const trimmed = msg.trim();
-  if (!trimmed || trimmed === _lastDebugLogMessage) return;
-  _lastDebugLogMessage = trimmed;
-  const line = `[${_ts()}] ${trimmed}`;
-  _debugLogBuffer.push(line);
-  if (_debugLogBuffer.length > 1000) _debugLogBuffer.shift();
-  if (state.activePanel === "debug-log" && !_logPausedState["debug-log"]) _refreshDebugLog();
-}
 
 
 // ── Lade-Fortschrittsbalken für Kanalliste ───────────────────────────────────

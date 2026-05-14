@@ -58,7 +58,20 @@ interface ProfileStore { profiles: Profile[]; activeProfileId: string | null; }
 
 const profilesPath = path.join(app.getPath("userData"), "profiles.json");
 function loadProfiles(): ProfileStore {
-  try { if (fs.existsSync(profilesPath)) return JSON.parse(fs.readFileSync(profilesPath, "utf8")); } catch {}
+  try {
+    console.log(`[PROFILES] loadProfiles() called. Path: ${profilesPath}`);
+    if (fs.existsSync(profilesPath)) {
+      const content = fs.readFileSync(profilesPath, "utf8");
+      const parsed = JSON.parse(content);
+      console.log(`[PROFILES] Loaded ${parsed.profiles?.length || 0} profiles from disk`);
+      return parsed;
+    }
+    console.log(`[PROFILES] profiles.json does not exist at ${profilesPath}`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`[PROFILES] loadProfiles() error: ${msg}`);
+  }
+  console.log(`[PROFILES] Returning empty profile store`);
   return { profiles: [], activeProfileId: null };
 }
 function saveProfiles(s: ProfileStore) {
@@ -1356,7 +1369,21 @@ function createWindow() {
 
   mainWindow = new BrowserWindow(windowConfig);
 
-  mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
+  // DevTools öffnen für Debugging (kommentiert für schnellere Tests)
+  // mainWindow.webContents.openDevTools({ mode: "detach" });
+
+  const htmlPath = path.join(__dirname, "../renderer/index.html");
+  console.log("[WINDOW] Loading HTML from: " + htmlPath);
+  
+  mainWindow.webContents.on("did-start-loading", () => {
+    console.log("[WINDOW] did-start-loading fired");
+  });
+  
+  mainWindow.webContents.on("did-finish-load", () => {
+    console.log("[WINDOW] did-finish-load fired - HTML loaded successfully");
+  });
+
+  mainWindow.loadFile(htmlPath);
   mainWindow.once("ready-to-show", () => {
     mainWindow!.show();
     // WICHTIG: mpv.init() wird NICHT hier aufgerufen!
@@ -1616,6 +1643,10 @@ ipcMain.handle("app:initMpv", async () => {
     mpvInitialized = false; // Reset flag on error
     return { success: false, message: msg };
   }
+});
+
+ipcMain.on("renderer:log", (_, msg: string) => {
+  console.log("[RENDERER] " + msg);
 });
 
 ipcMain.handle("shell:openExternal", (_, url: string) => shell.openExternal(url));
