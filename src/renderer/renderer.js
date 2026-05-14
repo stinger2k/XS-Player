@@ -1229,11 +1229,9 @@ function setUI(key, visible, options = {}) {
       _syncInfoPanelVisibility();
     }, 50);
   } else if (key === "info") {
-    console.log(`[setUI-info-START] visible=${visible}, STATE VOR: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}, infoEnabled=${state.ui.infoEnabled}`);
     const panel = $("info-panel");
     const tabBar = $("panel-tab-bar");
     if (visible) {
-      console.log(`[setUI-info-OPENING] Panel is being made visible (removing hidden class)`);
       // IMPORTANT: Don't change infoCollapsed! It's managed by Tab-Click and Toggle
       // setUI only changes visibility (info flag), not the collapsed status
       panel.classList.remove("hidden", "open");
@@ -1250,22 +1248,17 @@ function setUI(key, visible, options = {}) {
       // Info-Panel-Höhe ändert sich, _lastMpvBounds muss aktualisiert werden
       setTimeout(sendBounds, 80);
     } else {
-      console.log(`[setUI-info-CLOSING] Panel wird unsichtbar gemacht (hidden-Klasse in 120ms hinzufügen)`);
       // WICHTIG: Nicht infoCollapsed ändern! toggle darf diesen Status nicht modifizieren
       // Wenn visible=false durch Toggle: infoCollapsed bleibt wie es ist
       panel.classList.remove("open", "controls-hidden");
       tabBar.classList.remove("controls-hidden");
       
       setTimeout(() => {
-        console.log(`[setUI-info-HIDDEN-AFTER-120MS] hidden-Klasse hinzugefügt, infoCollapsed=${state.ui.infoCollapsed}`);
         panel.classList.add("hidden");
         // Tab-Leiste wird versteckt wenn infoEnabled=false ODER info=false
         // Wenn Panel geschlossen ist, gibt es nichts zu togglen → Tab-Leiste verstecken
         if (!state.ui.infoEnabled || !state.ui.info) {
-          console.log(`[setUI-info-TABBAR-HIDE] Tab-Leiste wird versteckt: infoEnabled=${state.ui.infoEnabled} OR info=${state.ui.info}`);
           tabBar.classList.add("hidden");
-        } else {
-          console.log(`[setUI-info-TABBAR-KEEP] Tab-Leiste sichtbar: infoEnabled=true AND info=true`);
         }
         // WICHTIG: sendBounds() NACH Tab-Leiste verstecken!
         // Nur so wird tab=0 in der Berechnung berücksichtigt
@@ -1273,7 +1266,6 @@ function setUI(key, visible, options = {}) {
       }, 120);
     }
     // Icon-Visuals nicht mehr hier setzen - wird von updateToggleIconVisuals() gemacht
-    console.log(`[setUI-info-END] visible=${visible}, STATE NACH: info=${state.ui.info}, infoCollapsed=${state.ui.infoCollapsed}`);
     // Sync DOM und Icon-Status
     _syncInfoPanelVisibility();
   }
@@ -1348,7 +1340,6 @@ function toggleUI(key) { setUI(key, !state.ui[key]); }
 function setUIProtectOverlay(key, visible) {
   // Speichere Overlay-State BEVOR setUI aufgerufen wird
   const overlayWasVisible = !$("player-overlay").classList.contains("hidden");
-  console.log(`[setUIProtectOverlay-START] ${key}=${visible}, overlay was visible=${overlayWasVisible}`);
   
   // Führe setUI aus
   setUI(key, visible);
@@ -1358,7 +1349,6 @@ function setUIProtectOverlay(key, visible) {
   // 200ms ist sicher größer als alle inneren setUI-Timeouts
   if (overlayWasVisible) {
     setTimeout(() => {
-      console.log(`[setUIProtectOverlay-RESTORE] restoring overlay visibility after UI changes complete`);
       // Stelle sicher dass Overlay sichtbar ist
       $("player-overlay").classList.remove("hidden");
       // Und aktualisiere Position
@@ -1462,8 +1452,6 @@ document.addEventListener("keydown", (e) => {
     
     if (!state._uiAllHidden) {
       // ─── UI AUSBLENDEN ───────────────────────────────────────
-      console.log("[HOTKEY-ALT+F5] Hiding all UI elements");
-      
       // Speichere aktuelle Zustände BEVOR alles ausgeblendet wird
       state._uiSavedStates = {
         sidebar: state.ui.sidebar,
@@ -1471,7 +1459,6 @@ document.addEventListener("keydown", (e) => {
         controls: state.ui.controls,
         osd: state.ui.osd,
       };
-      console.log(`[HOTKEY-ALT+F5] Saved UI states:`, state._uiSavedStates);
       
       // Überprüfe ob Overlay sichtbar ist (mpv wurde durch Stop versteckt)
       const overlayVisible = !$("player-overlay").classList.contains("hidden");
@@ -1496,14 +1483,11 @@ document.addEventListener("keydown", (e) => {
       
       // Wenn Overlay sichtbar war, stelle sicher dass es sichtbar bleibt
       if (overlayVisible) {
-        console.log(`[HOTKEY-ALT+F5] Overlay visible: keeping it visible`);
         $("player-overlay").classList.remove("hidden");
       }
       
     } else {
       // ─── UI EINBLENDEN (aus Settings-Menü Einstellungen lesen) ───
-      console.log("[HOTKEY-ALT+F5] Restoring UI elements from settings");
-      
       // Lese aus enabled Flags was eingeblendet werden soll
       const toRestore = {
         sidebar: state.ui.sidebarEnabled,        // Nur wenn in Settings aktiviert
@@ -1511,7 +1495,6 @@ document.addEventListener("keydown", (e) => {
         controls: state.ui.controlsEnabled,      // Nur wenn in Settings aktiviert
         osd: state.ui.osdEnabled,                // Nur wenn in Settings aktiviert
       };
-      console.log(`[HOTKEY-ALT+F5] Restoring from enabled flags:`, toRestore);
       
       // Überprüfe ob Overlay sichtbar ist BEVOR restore
       const overlayVisible = !$("player-overlay").classList.contains("hidden");
@@ -1535,7 +1518,6 @@ document.addEventListener("keydown", (e) => {
       
       // Wenn Overlay sichtbar war, stelle sicher dass es sichtbar bleibt
       if (overlayVisible) {
-        console.log(`[HOTKEY-ALT+F5] Overlay visible: keeping it visible`);
         $("player-overlay").classList.remove("hidden");
       }
     }
@@ -1563,7 +1545,6 @@ function sendBounds() {
   // Stelle sicher dass player-screen sichtbar ist vor Bounds-Berechnung
   const playerScreen = $("player-screen");
   if (!playerScreen || !playerScreen.classList.contains("active")) {
-    console.warn("[sendBounds] player-screen is not active, skipping bounds update");
     return;
   }
   
