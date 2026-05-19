@@ -79,6 +79,12 @@
 
   <!-- Fenster-Drag-Zone: immer sichtbar, auch wenn OSD ausgeblendet ist -->
   <div id="osd-drag-zone" class="osd-drag-zone"></div>
+  
+  <!-- Fallback Drag-Zonen bei ausgeblendetem OSD: 2-teilig -->
+  <!-- Zone 1: Oben-links (Sidebarbreite × 0px) -->
+  <div id="drag-zone-left" class="drag-zone drag-zone-left hidden"></div>
+  <!-- Zone 2: Oben-rechts (Restbreite × OSD-Höhe) -->
+  <div id="drag-zone-right" class="drag-zone drag-zone-right hidden"></div>
 
   <!-- OSD oben -->
   <div id="osd-top" class="osd-top">
@@ -109,8 +115,8 @@
         <button class="nav-pill" data-view="vod">VOD</button>
         <button class="nav-pill" data-view="series">Serien</button>
         <button class="nav-pill" data-view="radio">Radio</button>
-        <button class="nav-pill" data-view="settings">⚙</button>
       </div>
+      <button class="btn-icon nav-pill" data-view="settings" title="Einstellungen">⚙</button>
       <button class="btn-icon" id="btn-switch-profile" title="Profil wechseln">⇄</button>
       <button class="btn-icon" id="btn-close-sidebar" title="Schließen">✕</button>
     </div>
@@ -140,6 +146,7 @@
       <button class="ptab log-tab" data-panel="api-log">API-Log</button>
       <button class="ptab log-tab" data-panel="log">mpv-Log</button>
       <button class="ptab log-tab" data-panel="debug-log">Debug-Log</button>
+      <button class="ptab" data-panel="store-db">Store-DB</button>
       <span id="panel-toggle-icon" class="panel-toggle-icon">▲</span>
     </div>
   </div>
@@ -202,6 +209,14 @@
       </div>
       <div id="panel-debug-log-content" class="log-content"></div>
     </div>
+    <div class="panel-body hidden" id="panel-store-db">
+      <div class="store-db-toprow">
+        <button type="button" id="btn-store-db-refresh" class="log-btn" title="Aktualisieren">↻</button>
+        <button type="button" id="btn-store-db-clear" class="log-btn" title="Session-Daten löschen">🗑</button>
+        <input type="text" id="store-db-search" class="log-search" placeholder="Schlüssel filtern..." />
+      </div>
+      <div id="store-db-table-wrap" class="store-db-wrap"></div>
+    </div>
   </div>
 
   <!-- Controls unten -->
@@ -240,6 +255,6 @@
   <a href="#" id="mpv-link">mpv.io/installation</a>
 </div>
 
-</body>
 <script type="module" src="renderer.js"></script>
 </body>
+</html>

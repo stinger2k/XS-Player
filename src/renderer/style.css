@@ -226,6 +226,9 @@ body.window-decoration-off .resize-handles {
 .resize-n, .resize-s {
   left: 0; right: 0; height: 20px;
 }
+.resize-n {
+  height: 6px; /* schmaler als Süd-Rand, da OSD-Drag-Zone darüber liegt */
+}
 .resize-w, .resize-e {
   top: 0; bottom: 0; width: 20px;
 }
@@ -235,6 +238,9 @@ body.window-decoration-off .resize-handles {
 .resize-e { right: 0; cursor: e-resize; }
 .resize-nw, .resize-ne, .resize-sw, .resize-se {
   width: 24px; height: 24px;
+}
+.resize-nw, .resize-ne {
+  height: 6px; /* konsistent mit resize-n */
 }
 .resize-nw { top: 0; left: 0; cursor: nwse-resize; }
 .resize-ne { top: 0; right: 0; cursor: nesw-resize; }
@@ -247,8 +253,33 @@ body.window-decoration-off .resize-handles {
   opacity: 0; pointer-events: auto; touch-action: none;
   -webkit-app-region: drag;
 }
+.osd-drag-zone.hidden { display: none !important; }
 .osd-drag-zone:hover { cursor: grab; }
 .osd-drag-zone:active { cursor: grabbing; }
+
+/* Fallback Drag-Zonen bei ausgeblendetem OSD: 2-teilig */
+.drag-zone {
+  position: absolute; top: 0; z-index: 120;
+  opacity: 0; pointer-events: none; touch-action: none;
+  /* pointer-events: none = Clicks gehen zu Items darunter durch */
+  /* JavaScript reagiert via Event Delegation auf Document Level */
+}
+/* Zone 1: Oben-links (Sidebarbreite × 0px) - wird von Sidebar überlagert */
+.drag-zone-left {
+  left: 0;
+  width: var(--sidebar-w);
+  height: 0;
+  z-index: 120;  /* Unter Sidebar (z-index: 130) */
+}
+/* Zone 2: Oben-rechts (Restbreite × OSD-Höhe) */
+.drag-zone-right {
+  left: var(--sidebar-w);
+  right: 0;
+  height: var(--osd-h);
+}
+.drag-zone:hover { cursor: grab; }
+.drag-zone:active { cursor: grabbing; }
+
 .osd-top button,
 .osd-top input,
 .osd-top label,
@@ -322,19 +353,16 @@ body.window-decoration-off .resize-handles {
 .nav-pill.active { background: rgba(79,142,247,0.15); color: var(--acc); border-color: rgba(79,142,247,0.3); }
 .nav-pill:hover:not(.active) { background: var(--bg3); color: var(--text0); }
 
-/* ── Settings Button: Größer & Visuell separiert ── */
+/* ── Settings Button: als btn-icon direkt in sidebar-header ── */
 .nav-pill[data-view="settings"] {
-  margin-left: auto;  /* Nach rechts rücken */
   background: var(--bg3); border: 0.5px solid var(--border2);
-  border-radius: 4px; color: var(--text0); font-size: 18px;
-  width: 28px; height: 28px; cursor: pointer; display: flex;
-  align-items: center; justify-content: center;
-  transition: background 0.1s; flex-shrink: 0;
+  border-radius: 4px; color: var(--text0); font-size: 16px;
+  padding: 0;
+  cursor: pointer; transition: background 0.1s; flex-shrink: 0;
 }
 .nav-pill[data-view="settings"]:hover { background: var(--bg4); color: var(--text0); }
 .nav-pill[data-view="settings"].active {
   background: rgba(79,142,247,0.15); border-color: rgba(79,142,247,0.4);
-  /* color: var(--green); */  /* Auffällige Farbe für aktiven Zustand */
 }
 .search-bar { padding: 8px 10px; border-bottom: 0.5px solid var(--border); flex-shrink: 0; }
 .search-bar input {
@@ -416,7 +444,36 @@ body.window-decoration-off .resize-handles {
 }
 .ch-info { flex: 1; min-width: 0; }
 .ch-name { font-size: calc(12px * var(--font-scale)); font-weight: 500; color: var(--text0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ch-now  { font-family: var(--mono); font-size: calc(10px * var(--font-scale)); color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-now  { font-family: var(--mono); font-size: calc(10px * var(--font-scale)); color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
+
+/* Progressbar: EPG-Fortschritt (Start→Stop → Now) */
+.ch-progress-bar {
+  width: calc(50% - 35px);
+  height: 6px;
+  background: rgba(255,255,255,0.08);
+  border-radius: 3px;
+  overflow: hidden;
+  border: 0.5px solid rgba(255,255,255,0.06);
+  flex-shrink: 0;
+}
+
+.ch-progress-fill {
+  height: 8px;
+  background: linear-gradient(90deg, var(--acc), rgba(79,142,247,0.7));
+  width: 0%;
+  transition: width 0.3s linear;
+  border-radius: 2px;
+}
+
+.ch-progress-percent {
+  font-family: var(--mono);
+  font-size: calc(10px * var(--font-scale));
+  color: var(--text2);
+  font-weight: 500;
+  min-width: 28px;
+  text-align: right;
+  white-space: nowrap;
+}
 
 /* ── VOD/Series: 4x larger icons with cover art ── */
 .vod-item { padding: 8px 10px; align-items: flex-start; }
@@ -803,3 +860,63 @@ input[type=range] { width: 90px; height: 4px; cursor: pointer; accent-color: var
 
 ::-webkit-scrollbar { width: 3px; height: 3px; }
 ::-webkit-scrollbar-thumb { background: var(--bg4); border-radius: 2px; }
+
+/* ── Store-DB Panel ────────────────────────────────────────────────────────── */
+.store-db-toprow {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; gap: 8px; align-items: center;
+  background: rgba(10,10,18,0.96); padding: 6px;
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+}
+.store-db-wrap {
+  overflow-y: auto;
+  height: calc(100% - 42px);
+  padding: 6px 8px;
+  font-family: var(--mono);
+  font-size: calc(11px * var(--font-scale));
+}
+.store-db-empty {
+  color: var(--text2); padding: 12px; font-style: italic;
+}
+.store-db-entry {
+  margin-bottom: 10px;
+  border: 0.5px solid var(--border2);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.store-db-key {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 10px;
+  background: var(--bg3);
+  border-bottom: 0.5px solid var(--border);
+}
+.store-db-key-name {
+  color: var(--acc); font-weight: 600; font-size: calc(11px * var(--font-scale));
+  letter-spacing: 0.04em;
+}
+.store-db-key-size {
+  color: var(--text2); font-size: calc(10px * var(--font-scale));
+}
+.store-db-inner {
+  width: 100%; border-collapse: collapse;
+}
+.store-db-inner tr:nth-child(even) { background: rgba(255,255,255,0.02); }
+.store-db-inner tr:hover { background: rgba(79,142,247,0.06); }
+.store-db-inner td {
+  padding: 4px 10px; vertical-align: top;
+  border-bottom: 0.5px solid var(--border);
+  line-height: 1.4;
+}
+.store-db-field {
+  color: var(--text1); min-width: 120px; max-width: 160px;
+  white-space: nowrap;
+}
+.store-db-val { color: var(--text0); }
+.store-db-json {
+  color: var(--text2); font-size: calc(10px * var(--font-scale));
+  word-break: break-all; white-space: pre-wrap;
+}
+.store-db-raw {
+  padding: 6px 10px; color: var(--text2);
+  word-break: break-all; white-space: pre-wrap; line-height: 1.4;
+}

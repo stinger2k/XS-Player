@@ -58,20 +58,7 @@ interface ProfileStore { profiles: Profile[]; activeProfileId: string | null; }
 
 const profilesPath = path.join(app.getPath("userData"), "profiles.json");
 function loadProfiles(): ProfileStore {
-  try {
-    console.log(`[PROFILES] loadProfiles() called. Path: ${profilesPath}`);
-    if (fs.existsSync(profilesPath)) {
-      const content = fs.readFileSync(profilesPath, "utf8");
-      const parsed = JSON.parse(content);
-      console.log(`[PROFILES] Loaded ${parsed.profiles?.length || 0} profiles from disk`);
-      return parsed;
-    }
-    console.log(`[PROFILES] profiles.json does not exist at ${profilesPath}`);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error(`[PROFILES] loadProfiles() error: ${msg}`);
-  }
-  console.log(`[PROFILES] Returning empty profile store`);
+  try { if (fs.existsSync(profilesPath)) return JSON.parse(fs.readFileSync(profilesPath, "utf8")); } catch {}
   return { profiles: [], activeProfileId: null };
 }
 function saveProfiles(s: ProfileStore) {
@@ -1207,7 +1194,6 @@ class MpvManager {
 
 const mpv = new MpvManager();
 let mainWindow: BrowserWindow | null = null;
-let mpvInitialized = false;  // Flag to prevent double-init of mpv
 
 const _originalMainLog = console.log.bind(console);
 const _originalMainWarn = console.warn.bind(console);
@@ -1369,25 +1355,11 @@ function createWindow() {
 
   mainWindow = new BrowserWindow(windowConfig);
 
-  // DevTools öffnen für Debugging (kommentiert für schnellere Tests)
-  // mainWindow.webContents.openDevTools({ mode: "detach" });
-
-  const htmlPath = path.join(__dirname, "../renderer/index.html");
-  console.log("[WINDOW] Loading HTML from: " + htmlPath);
-  
-  mainWindow.webContents.on("did-start-loading", () => {
-    console.log("[WINDOW] did-start-loading fired");
-  });
-  
-  mainWindow.webContents.on("did-finish-load", () => {
-    console.log("[WINDOW] did-finish-load fired - HTML loaded successfully");
-  });
-
-  mainWindow.loadFile(htmlPath);
+  mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
   mainWindow.once("ready-to-show", () => {
     mainWindow!.show();
-    // WICHTIG: mpv.init() wird NICHT hier aufgerufen!
-    // mpv wird erst nach erfolgreicher Anmeldung initialisiert (renderer → app:initMpv)
+    // mpv persistent starten und einbetten
+    mpv.init();
   });
   mainWindow.on("closed", async () => { 
     // Sofort mpv.quit() aufrufen und dann app.quit()
@@ -1625,30 +1597,6 @@ ipcMain.handle("profiles:setActive", (_, id: string) => {
   if (i >= 0) s.profiles[i].lastUsed = Date.now();
   saveProfiles(s);
 });
-
-// ─── KRITISCH: mpv wird erst nach erfolgreicher Renderer-Anmeldung initialisiert ───
-ipcMain.handle("app:initMpv", async () => {
-  if (mpvInitialized) {
-    console.log("[MPV] app:initMpv called but already initialized - skipping");
-    return { success: true, message: "Already initialized" };
-  }
-  console.log("[MPV] app:initMpv called from renderer - initializing mpv now");
-  mpvInitialized = true;
-  try {
-    await mpv.init();
-    return { success: true, message: "mpv initialized successfully" };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error("[MPV] app:initMpv failed:", msg);
-    mpvInitialized = false; // Reset flag on error
-    return { success: false, message: msg };
-  }
-});
-
-ipcMain.on("renderer:log", (_, msg: string) => {
-  console.log("[RENDERER] " + msg);
-});
-
 ipcMain.handle("shell:openExternal", (_, url: string) => shell.openExternal(url));
 ipcMain.handle("window:toggleDecoration", () => mpv.toggleWindowDecorations());
 ipcMain.handle("window:setDecoration", (_, enabled: boolean) => {

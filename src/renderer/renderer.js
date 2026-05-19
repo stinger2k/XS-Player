@@ -26,30 +26,18 @@ function parseXmltv(xmlText) {
   }
 }
 
-// Safe Worker Loading
-let apiWorker = null;
+const apiWorker = new Worker(new URL('./api-worker.js', import.meta.url), { type: 'module' });
 const _apiWorkerPromises = new Map();
 let _apiWorkerCounter = 1;
-
-try {
-  // Use relative path instead of import.meta.url to avoid module resolution issues
-  apiWorker = new Worker('./api-worker.js', { type: 'module' });
-  apiWorker.onmessage = (event) => {
-    const { id, result, error } = event.data;
-    const promise = _apiWorkerPromises.get(id);
-    if (!promise) return;
-    _apiWorkerPromises.delete(id);
-    if (error) promise.reject(new Error(error));
-    else promise.resolve(result);
-  };
-} catch (e) {
-  // Continue without worker - callApiWorker will handle it
-}
-
+apiWorker.onmessage = (event) => {
+  const { id, result, error } = event.data;
+  const promise = _apiWorkerPromises.get(id);
+  if (!promise) return;
+  _apiWorkerPromises.delete(id);
+  if (error) promise.reject(new Error(error));
+  else promise.resolve(result);
+};
 function callApiWorker(cmd, args) {
-  if (!apiWorker) {
-    return Promise.reject(new Error("API Worker not available"));
-  }
   return new Promise((resolve, reject) => {
     const id = _apiWorkerCounter++;
     _apiWorkerPromises.set(id, { resolve, reject });
@@ -156,8 +144,6 @@ function maskSensitiveData(data) {
     });
     
     // 9. Maskiere M3U8-Stream-URLs mit Pattern /username/password/streamid
-    // Beispiel: http://ip.sltv.be:8080/stinger2k0/bit6o747z8/173450
-    // Wird zu: http://ip.sltv.be:8080/stinger2k0/*****/173450
     masked = masked.replace(/(https?:\/\/[^\/:]+(?::\d+)?\/[^\/]+\/)([^\/\s]+)(\/)(?=\d)/gi, '$1*****$3');
     
     return masked;
@@ -370,15 +356,19 @@ const SETTINGS_MENU = [
   { id: "controls",    label: "Player Controls",         type: "checkbox", stateKey: "controls" },
   { id: "osd",         label: "Title Bar",        type: "checkbox", stateKey: "osd" },
   { id: "sep1",        label: "",                           type: "separator" },
-  { id: "font100",     label: "Font-Scale 100%",          type: "font-checkbox", scale: 1.0 },
-  { id: "font110",     label: "Font-Scale 110%",          type: "font-checkbox", scale: 1.1 },
-  { id: "font120",     label: "Font-Scale 120%",          type: "font-checkbox", scale: 1.2 },
-  { id: "font150",     label: "Font-Scale 150%",          type: "font-checkbox", scale: 1.5 },
+  { id: "fontScale",   label: "Font Size",          type: "dropdown", options: [
+    { label: "100%", value: 1.0 },
+    { label: "110%", value: 1.1 },
+    { label: "120%", value: 1.2 },
+    { label: "150%", value: 1.5 }
+  ]},
   { id: "sep2",        label: "",                           type: "separator" },
-  { id: "icon100",     label: "Icon-Scale 100%",            type: "icon-checkbox", scale: 1.0 },
-  { id: "icon120",     label: "Icon-Scale 120%",            type: "icon-checkbox", scale: 1.2 },
-  { id: "icon150",     label: "Icon-Scale 150%",            type: "icon-checkbox", scale: 1.5 },
-  { id: "icon200",     label: "Icon-Scale 200%",            type: "icon-checkbox", scale: 2.0 },
+  { id: "iconScale",   label: "Icon Size",          type: "dropdown", options: [
+    { label: "100%", value: 1.0 },
+    { label: "120%", value: 1.2 },
+    { label: "150%", value: 1.5 },
+    { label: "200%", value: 2.0 }
+  ]},
   { id: "sep3",        label: "",                           type: "separator" },
   { id: "caption_lf",     label: "Behavior",           type: "caption"  },
   { id: "resume",      label: "Resume after restart",    type: "checkbox", stateKey: "resumeEnabled" },
@@ -405,6 +395,7 @@ const state = {
     controls: false, controlsEnabled: true,       // visible, checkbox status
     osd: true, osdEnabled: true,                  // visible, checkbox status
   },
+  autoScroll: true,                               // Auto-Scroll aktiven Kanal mittig (toggle via Rechtsklick)
   showLogTabs: true,
   windowDecoration: true,
   windowBounds: null,
@@ -539,12 +530,18 @@ if (!api) {
   throw new Error("electronAPI not available - preload failed");
 }
 window.api = api;
+api.onDebug(msg => debugLog(msg));
 
-// Simple logging function (does not generate debug UI)
-function _addLog(msg) {
-  // Silently log to console for diagnostics
-  console.log(msg);
-}
+window.addEventListener("error", (event) => {
+  console.error("[GLOBAL ERROR]", event.message, event.error);
+  const loginError = $("login-error");
+  if (loginError) loginError.textContent = event.message || "An unexpected error occurred";
+});
+window.addEventListener("unhandledrejection", (event) => {
+  console.error("[UNHANDLED REJECTION]", event.reason);
+  const loginError = $("login-error");
+  if (loginError) loginError.textContent = (event.reason && event.reason.message) ? event.reason.message : "Unhandled rejection";
+});
 
 // ── Image Cache ───────────────────────────────────────────────────────────────
 // Bilder werden direkt per remote-URL angezeigt (sofort sichtbar).
@@ -596,115 +593,6 @@ function hideRenderOverlay() {
   const overlay = $("render-overlay");
   if (!overlay) return;
   overlay.classList.add("hidden");
-}
-
-// ── IMAGE LAZY-LOADING mit Intersection Observer ──────────────────────────────
-// OPTIMIERUNG: Bilder werden erst geladen wenn sie sichtbar sind
-// Impact: 20-40% schneller rendering bei 500+ Items
-
-const _lazyImageObserver = new IntersectionObserver((entries) => {
-  entries.forEach(entry => {
-    if (!entry.isIntersecting) return;
-    const img = entry.target;
-    const src = img.dataset.src;
-    if (src && src !== img.src) {
-      img.src = src;
-      img.removeAttribute('data-src');
-      _lazyImageObserver.unobserve(img);
-    }
-  });
-}, { rootMargin: '100px' });  // Start loading 100px before visible
-
-function initLazyLoadImages() {
-  document.querySelectorAll('img[data-src]').forEach(img => {
-    _lazyImageObserver.observe(img);
-  });
-}
-
-// Beobachte DOM-Mutations für neue Bilder (z.B. beim Scrollen)
-const _mutationObserver = new MutationObserver((mutations) => {
-  mutations.forEach(mutation => {
-    mutation.addedNodes.forEach(node => {
-      if (node.nodeType === 1) {  // Element node
-        node.querySelectorAll('img[data-src]').forEach(img => {
-          _lazyImageObserver.observe(img);
-        });
-      }
-    });
-  });
-});
-
-function startLazyLoadObserver() {
-  const container = $('ch-list') || $('main');
-  if (container && !container._lazyLoadStarted) {
-    _mutationObserver.observe(container, { childList: true, subtree: true });
-    container._lazyLoadStarted = true;
-  }
-}
-
-// ── SCROLL-POSITION CACHING ──────────────────────────────────────────────────
-// Speichere Scroll-Position pro Kategorie/Modus, stelle wieder her bei Rückkehr
-// Impact: Bessere UX - User bleibt an seiner Position
-
-const _scrollPositionCache = new Map();  // category_key -> scrollPosition
-
-function cacheScrollPosition(key) {
-  const cl = $("ch-list");
-  if (cl && key) {
-    _scrollPositionCache.set(key, cl.scrollTop);
-  }
-}
-
-function restoreScrollPosition(key) {
-  const cl = $("ch-list");
-  if (cl && key) {
-    const cached = _scrollPositionCache.get(key) || 0;
-    cl.scrollTop = cached;
-  }
-}
-
-function getScrollCacheKey() {
-  // Eindeutiger Key basierend auf Modus + Kategorie
-  return `${state.mode}_${state.selCatPerMode[state.mode] || 'default'}`;
-}
-
-// ── REQUEST COALESCING für EPG ───────────────────────────────────────────────
-// Verhindere parallel EPG-Requests wenn einer bereits läuft
-// Impact: 30-50% weniger API-Calls bei rapid Clicking
-
-let _pendingEPGRequest = null;
-let _pendingEPGRequestKey = null;
-
-async function coalescedLoadEPG(streamId, limit) {
-  const key = `${streamId}_${limit}`;
-  
-  // Falls bereits dieser Request lädt, return das Promise
-  if (_pendingEPGRequest && _pendingEPGRequestKey === key) {
-    return _pendingEPGRequest;
-  }
-  
-  // Falls anderer Request lädt, warte bis fertig, dann starte Neuer
-  if (_pendingEPGRequest) {
-    try { await _pendingEPGRequest; } catch (e) { /* ignore */ }
-  }
-  
-  // Starte neuen Request
-  _pendingEPGRequest = (async () => {
-    try {
-      if (!state.client) return null;
-      const result = await withTimeout(
-        state.client.getEPG(streamId, limit),
-        15000
-      );
-      return result;
-    } finally {
-      _pendingEPGRequest = null;
-      _pendingEPGRequestKey = null;
-    }
-  })();
-  
-  _pendingEPGRequestKey = key;
-  return _pendingEPGRequest;
 }
 
 // ── Session Persistence ───────────────────────────────────────────────────────
@@ -852,18 +740,6 @@ function _ts() {
     + "." + String(d.getMilliseconds()).padStart(3, "0");
 }
 
-// MOVED HERE: debugLog() Funktion - wurde später definiert und verursachte ReferenceError beim BOOT
-function debugLog(msg) {
-  if (!msg || typeof msg !== "string") return;
-  const trimmed = msg.trim();
-  if (!trimmed || trimmed === _lastDebugLogMessage) return;
-  _lastDebugLogMessage = trimmed;
-  const line = `[${_ts()}] ${trimmed}`;
-  _debugLogBuffer.push(line);
-  if (_debugLogBuffer.length > 1000) _debugLogBuffer.shift();
-  if (state.activePanel === "debug-log") _refreshDebugLog();
-}
-
 function rLog(...args) {
   _origLog(...args);
   const msg = args.map(a => typeof a === "object" ? JSON.stringify(a) : String(a)).join(" ");
@@ -886,7 +762,7 @@ function switchPanel(panel) {
   document.querySelectorAll(".ptab").forEach(b => {
     b.classList.toggle("active", b.dataset.panel === panel);
   });
-  ["panel-now-next","panel-stream-info","panel-renderer-log","panel-epg-log","panel-api-log","panel-log","panel-debug-log"].forEach(id =>
+  ["panel-now-next","panel-stream-info","panel-renderer-log","panel-epg-log","panel-api-log","panel-log","panel-debug-log","panel-store-db"].forEach(id =>
     $(id).classList.toggle("hidden", id !== "panel-" + panel));
 
   const active = $("panel-" + panel);
@@ -907,9 +783,87 @@ function switchPanel(panel) {
     active.scrollTop = active.scrollHeight;
   } else if (panel === "stream-info") {
     active.scrollTop = _streamInfoScrollTop;
+  } else if (panel === "store-db") {
+    renderStoreDB();
   }
 
   state.activePanel = panel;
+}
+
+// ── Store-DB Panel: localStorage als Tabelle anzeigen ────────────────────────
+function renderStoreDB(filter = "") {
+  const wrap = $("store-db-table-wrap");
+  if (!wrap) return;
+
+  const filterLow = (filter || $("store-db-search")?.value || "").toLowerCase();
+  const rows = [];
+
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key) continue;
+    if (filterLow && !key.toLowerCase().includes(filterLow)) continue;
+
+    const rawVal = localStorage.getItem(key);
+    let parsed = null;
+    let isJSON = false;
+    try { parsed = JSON.parse(rawVal); isJSON = true; } catch {}
+
+    rows.push({ key, raw: rawVal, parsed, isJSON });
+  }
+
+  // Sortieren: xs_session_* zuerst, dann alphabetisch
+  rows.sort((a, b) => {
+    const aS = a.key.startsWith("xs_") ? 0 : 1;
+    const bS = b.key.startsWith("xs_") ? 0 : 1;
+    if (aS !== bS) return aS - bS;
+    return a.key.localeCompare(b.key);
+  });
+
+  if (!rows.length) {
+    wrap.innerHTML = `<div class="store-db-empty">Keine Eintr\u00e4ge${filterLow ? ' f\u00fcr "' + filterLow + '"' : ""}</div>`;
+    return;
+  }
+
+  // Für jeden Key eine eigene Tabelle erzeugen
+  const html = rows.map(({ key, raw, parsed, isJSON }) => {
+    const size = new Blob([raw]).size;
+    const sizeStr = size > 1024 ? (size / 1024).toFixed(1) + " KB" : size + " B";
+
+    let contentHtml;
+    if (isJSON && parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      // Objekt → Key/Value Zeilen
+      const innerRows = Object.entries(parsed).map(([k, v]) => {
+        const valStr = typeof v === "object" && v !== null
+          ? `<span class="store-db-json">${JSON.stringify(v)}</span>`
+          : `<span class="store-db-val">${String(v)}</span>`;
+        return `<tr><td class="store-db-field">${escHtml(k)}</td><td>${valStr}</td></tr>`;
+      }).join("");
+      contentHtml = `<table class="store-db-inner"><tbody>${innerRows}</tbody></table>`;
+    } else if (isJSON && Array.isArray(parsed)) {
+      contentHtml = `<div class="store-db-raw">[Array, ${parsed.length} Einträge]</div>`;
+    } else {
+      contentHtml = `<div class="store-db-raw">${escHtml(String(raw).substring(0, 400))}${raw.length > 400 ? "…" : ""}</div>`;
+    }
+
+    return `
+      <div class="store-db-entry">
+        <div class="store-db-key">
+          <span class="store-db-key-name">${escHtml(key)}</span>
+          <span class="store-db-key-size">${sizeStr}</span>
+        </div>
+        ${contentHtml}
+      </div>`;
+  }).join("");
+
+  wrap.innerHTML = html;
+}
+
+function escHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 function updateLogTabsVisibility() {
@@ -940,15 +894,27 @@ function updateWindowDecorationDragState() {
 
 function initWindowDrag() {
   const osd = $("osd-top");
-  if (!osd) return;
+  const sidebarHeader = document.querySelector(".sidebar-header");
+  if (!osd && !sidebarHeader) return;
 
   let dragStart = null;
   let windowBounds = null;
   let dragAnimFrame = null;
   let lastDragPos = null;
+  let dragElement = null;
 
   const isDragHandle = (target) => {
-    return target.closest(".osd-btn") || target.closest(".osd-checkbox") || target.closest(".window-controls") || target.closest("button") || target.closest("input") || target.closest("label");
+    // Buttons, Inputs, etc. sind nicht draggbar
+    // resize-handle: Größenänderungs-Handles nicht als Drag-Ziel behandeln
+    return target.closest(".osd-btn") || 
+           target.closest(".osd-checkbox") || 
+           target.closest(".window-controls") || 
+           target.closest(".nav-pill") ||     // Buttons in Sidebar
+           target.closest(".btn-icon") ||      // Icon-Buttons in Sidebar
+           target.closest("button") || 
+           target.closest("input") || 
+           target.closest("label") ||
+           target.closest(".resize-handle");  // Resize-Handles ausschließen
   };
 
   const onMouseMove = (e) => {
@@ -998,40 +964,226 @@ function initWindowDrag() {
     lastDragPos = null;
     window.removeEventListener("mousemove", onMouseMove);
     window.removeEventListener("mouseup", onMouseUp);
-    if (!state.windowDecoration) osd.style.cursor = "grab";
+    if (dragElement && !state.windowDecoration) dragElement.style.cursor = "grab";
   };
 
-  osd.addEventListener("mousedown", async (e) => {
+  const bindDragHandler = (element) => {
+    if (!element) return;
+    element.addEventListener("mousedown", async (e) => {
+      if (e.button !== 0 || state.windowDecoration) return;
+      const target = e.target instanceof Element ? e.target : null;
+      
+      // Nur draggbar wenn Target direkt im Element ist, nicht in Kind-Elementen wie Buttons
+      if (!target || isDragHandle(target)) return;
+      
+      dragElement = element;
+      let isDragging = false;
+      
+      const startX = e.screenX;
+      const startY = e.screenY;
+      
+      const onMouseMoveDrag = async (moveE) => {
+        const dx = Math.abs(moveE.screenX - startX);
+        const dy = Math.abs(moveE.screenY - startY);
+        
+        // Nur bei >5px Bewegung ein echtes Drag starten
+        if (dx > 5 || dy > 5) {
+          isDragging = true;
+          dragStart = { x: startX, y: startY };
+          _windowDragging = true;
+          
+          // Lade Bounds
+          if (!windowBounds) {
+            windowBounds = _lastMpvBounds || { x: 0, y: 0 };
+          }
+          
+          requestAnimationFrame(async () => {
+            try {
+              const bounds = await withTimeout(api.getWindowBounds(), 5000);
+              if (bounds) windowBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+            } catch (err) {
+              epgLog("[DRAG] getWindowBounds error: " + err.message);
+            }
+          });
+          
+          element.style.cursor = "grabbing";
+          window.removeEventListener("mousemove", onMouseMoveDrag);
+          window.addEventListener("mousemove", onMouseMove);
+        }
+      };
+      
+      const onMouseUpDrag = () => {
+        window.removeEventListener("mousemove", onMouseMoveDrag);
+        window.removeEventListener("mouseup", onMouseUpDrag);
+        
+        if (!isDragging) {
+          // Kein echtes Drag passiert - Event durchlassen
+          return;
+        }
+        
+        // Drag war aktiv - jetzt aufräumen
+        _windowDragging = false;
+        if (dragAnimFrame) {
+          cancelAnimationFrame(dragAnimFrame);
+          dragAnimFrame = null;
+        }
+        
+        if (windowBounds) {
+          state.windowBounds = {
+            x: windowBounds.x,
+            y: windowBounds.y,
+            width: windowBounds.width,
+            height: windowBounds.height,
+          };
+          api.setWindowBounds(state.windowBounds).catch(() => {});
+          saveSession();
+        }
+        dragStart = null;
+        windowBounds = null;
+        lastDragPos = null;
+        window.removeEventListener("mousemove", onMouseMove);
+        window.removeEventListener("mouseup", onMouseUpDrag);
+        if (!state.windowDecoration) element.style.cursor = "grab";
+      };
+      
+      window.addEventListener("mousemove", onMouseMoveDrag);
+      window.addEventListener("mouseup", onMouseUpDrag);
+    });
+  };
+
+  // Binde Drag-Handler auf OSD (immer) und Sidebar (fallback wenn OSD versteckt)
+  if (osd) bindDragHandler(osd);
+  if (sidebarHeader) bindDragHandler(sidebarHeader);
+  
+  // Fallback Drag-Zonen bei ausgeblendetem OSD: Event Delegation via Document
+  // (drag-zone-* haben pointer-events: none damit Items darunter klickbar sind)
+  
+  // MouseMove Listener: Grab-Cursor anzeigen wenn in drag-zone
+  document.addEventListener("mousemove", (e) => {
+    const style = getComputedStyle(document.documentElement);
+    const sidebarWStr = style.getPropertyValue("--sidebar-w").trim();
+    const osdHStr = style.getPropertyValue("--osd-h").trim();
+    const sidebarW = parseFloat(sidebarWStr);
+    const osdH = parseFloat(osdHStr);
+    
+    const target = e.target instanceof Element ? e.target : null;
+    const isHandle = target && isDragHandle(target);
+    
+    // Grab-Cursor nur wenn:
+    // 1. Maus ist rechts der Sidebar (clientX >= sidebarW)
+    // 2. Maus ist in den obersten osdH Pixeln (clientY < osdH), aber NICHT im Resize-Bereich (< 6px)
+    // 3. Nicht über Buttons/Links
+    // 4. Nicht über der Sidebar selbst
+    const resizeEdge = 6;
+    const inDragZoneRight = e.clientX >= sidebarW && e.clientY >= resizeEdge && e.clientY < osdH;
+    const notInSidebar = !target?.closest(".sidebar");
+    
+    if (inDragZoneRight && !isHandle && notInSidebar) {
+      if (document.documentElement.style.cursor !== "grab") {
+        document.documentElement.style.cursor = "grab";
+      }
+    } else if (document.documentElement.style.cursor === "grab") {
+      document.documentElement.style.cursor = "default";
+    }
+  });
+  
+  // MouseDown Listener: Drag starten
+  document.addEventListener("mousedown", async (e) => {
     if (e.button !== 0 || state.windowDecoration) return;
+    
+    const style = getComputedStyle(document.documentElement);
+    const sidebarWStr = style.getPropertyValue("--sidebar-w").trim();
+    const osdHStr = style.getPropertyValue("--osd-h").trim();
+    const sidebarW = parseFloat(sidebarWStr);
+    const osdH = parseFloat(osdHStr);
+    
+    const inDragZoneRight = e.clientX >= sidebarW && e.clientY < osdH;
+    if (!inDragZoneRight) return;
+    
     const target = e.target instanceof Element ? e.target : null;
     if (!target || isDragHandle(target)) return;
+    
+    // Resize-Zone (oberer Rand): kein Drag wenn Maus im Bereich des resize-n/ne/nw Handles (6px)
+    const resizeEdge = 6;
+    if (e.clientY < resizeEdge) return;
+    
     e.preventDefault();
     
-    // OPTIMIERUNG: Fenster-Bounds lazy-loaden (nicht blocking im Handler)
-    // Vorherige Bounds aus Cache verwenden für initiale position
-    if (!windowBounds) {
-      windowBounds = _lastMpvBounds || { x: 0, y: 0 };
-    }
+    let isDragging = false;
+    let hasStartedRealDrag = false;
+    const startX = e.screenX;
+    const startY = e.screenY;
     
-    // Signalisiere dass Fenster-Drag läuft
-    // refreshMpvVideoInfo() wird dann übersprungen um Blockierung zu vermeiden
-    _windowDragging = true;
-    
-    // FIX: Lazy-load bounds on next RAF statt synchron (verhindert Main-Thread blocking!)
-    requestAnimationFrame(async () => {
-      try {
-        const bounds = await withTimeout(api.getWindowBounds(), 5000);
-        if (bounds) windowBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
-      } catch (err) {
-        epgLog("[DRAG] getWindowBounds error: " + err.message);
+    const onMouseMoveDrag = (moveE) => {
+      if (hasStartedRealDrag) return;  // Bereits zu echtem Drag übergegangen
+      
+      const dx = Math.abs(moveE.screenX - startX);
+      const dy = Math.abs(moveE.screenY - startY);
+      
+      if (dx > 5 || dy > 5) {
+        isDragging = true;
+        hasStartedRealDrag = true;
+        dragStart = { x: startX, y: startY };
+        _windowDragging = true;
+        
+        if (!windowBounds) {
+          windowBounds = _lastMpvBounds || { x: 0, y: 0 };
+        }
+        
+        // Lade aktuelle Bounds
+        api.getWindowBounds().then(bounds => {
+          if (bounds) {
+            windowBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+          }
+        }).catch(() => {});
+        
+        document.documentElement.style.cursor = "grabbing";
+        window.removeEventListener("mousemove", onMouseMoveDrag);
+        window.addEventListener("mousemove", onMouseMove);
       }
-    });
-    dragStart = { x: e.screenX, y: e.screenY };
-    // Bounds werden jetzt async geladen (fallback zu _lastMpvBounds wenn API-Fehler)
-    osd.style.cursor = "grabbing";
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
-  });
+    };
+    
+    const onMouseUpDrag = () => {
+      window.removeEventListener("mousemove", onMouseMoveDrag);
+      window.removeEventListener("mouseup", onMouseUpDrag);
+      
+      if (hasStartedRealDrag) {
+        // Echter Drag war aktiv - entferne auch onMouseMove
+        window.removeEventListener("mousemove", onMouseMove);
+        
+        // Berechne und speichere FINAL Position
+        if (windowBounds && dragStart && lastDragPos) {
+          const finalDx = lastDragPos.screenX - dragStart.x;
+          const finalDy = lastDragPos.screenY - dragStart.y;
+          
+          state.windowBounds = {
+            x: windowBounds.x + finalDx,
+            y: windowBounds.y + finalDy,
+            width: windowBounds.width,
+            height: windowBounds.height,
+          };
+          
+          api.setWindowBounds(state.windowBounds).catch(() => {});
+          saveSession();
+        }
+        
+        _windowDragging = false;
+        dragStart = null;
+        windowBounds = null;
+        lastDragPos = null;
+        
+        if (dragAnimFrame) {
+          cancelAnimationFrame(dragAnimFrame);
+          dragAnimFrame = null;
+        }
+      }
+      
+      document.documentElement.style.cursor = "default";
+    };
+    
+    window.addEventListener("mousemove", onMouseMoveDrag);
+    window.addEventListener("mouseup", onMouseUpDrag);
+  }, false);
 }
 
 function initWindowResize() {
@@ -1388,8 +1540,23 @@ function setUI(key, visible, options = {}) {
     setTimeout(sendBounds, 50);
   } else if (key === "osd") {
     $("osd-top").classList.toggle("hidden", !visible);
+    // osd-drag-zone synchron mit OSD ein/ausblenden (verhindert aktive Drag-Zone bei ausgeblendetem OSD)
+    const osdDragZone = $("osd-drag-zone");
+    if (osdDragZone) osdDragZone.classList.toggle("hidden", !visible);
     // Sidebar-Position anpassen: wenn OSD sichtbar, dann nach unten rücken
     $("sidebar").classList.toggle("osd-visible", visible);
+    // Fallback Drag-Zonen NUR wenn OSD sichtbar (bei ausgeblendetem OSD: Dragging via Sidebar)
+    const dragZoneLeft = $("drag-zone-left");
+    const dragZoneRight = $("drag-zone-right");
+    if (visible) {
+      // OSD sichtbar → Fallback Drag-Zonen aktiv
+      dragZoneLeft.classList.remove("hidden");
+      dragZoneRight.classList.remove("hidden");
+    } else {
+      // OSD ausgeblendet → nur linke Zone deaktivieren; rechte Zone (oben-rechts, nicht über Sidebar) bleibt zum Fenster-Ziehen aktiv
+      dragZoneLeft.classList.add("hidden");
+      dragZoneRight.classList.remove("hidden");
+    }
     // WICHTIG: Genug Zeit für DOM-Reflow nach CSS-Änderungen
     // Konsistenz: Info-Panel Sichtbarkeit nach OSD-Toggle synchronisieren
     setTimeout(() => {
@@ -1550,6 +1717,15 @@ if (mpvClickCatcher) {
       setUIProtectOverlay("info", infoNextVisible);
       // WICHTIG: Nutze debouncedSaveSession() um JSON-Stringify nicht im Hot-Path zu blockieren
       debouncedSaveSession();
+      // Wenn Info-Panel wieder sichtbar → zu allen aktiven Elementen scrollen (nach UI-Animation)
+      if (infoNextVisible) {
+        setTimeout(() => {
+          scrollToActiveChannel();       // Live/VOD/Radio Kanäle
+          scrollToActiveCategory();      // Kategorien
+          scrollToActiveEpgEntry();      // EPG-Einträge
+          scrollToActiveSeriesSeason();  // Serien-Jahreszeiten
+        }, 250);
+      }
     }
     
     // Toggle OSD nur wenn enabled
@@ -1774,19 +1950,25 @@ function updateRenderOverlayPosition(x = null, y = null, width = null, height = 
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
+debugLog("[BOOT] renderer startup");
+
 (async () => {
+  debugLog("[BOOT] before mpv path check");
   try {
     const mpvPath = await api.getMpvPath();
+    debugLog("[MPV] Path: " + mpvPath);
   } catch (err) {
-    // Silent fail
+    debugLog("[MPV] getMpvPath failed: " + (err?.message || err));
   }
 
   let installed = false;
   try {
     installed = await api.isInstalled();
   } catch (err) {
-    // Silent fail
+    debugLog("[MPV] isInstalled failed: " + (err?.message || err));
   }
+
+  debugLog("[MPV] isInstalled: " + installed);
   if (!installed) {
     $("mpv-warning").classList.remove("hidden");
     $("mpv-link").addEventListener("click", () => api.openExternal("https://mpv.io/installation/"));
@@ -1843,6 +2025,27 @@ function updateRenderOverlayPosition(x = null, y = null, width = null, height = 
   initInfoPanelResize();
   initSidebarResize();
   initCatScrollResize();
+
+  // Store-DB Panel: Refresh / Clear / Such-Filter
+  const btnStoreRefresh = $("btn-store-db-refresh");
+  const btnStoreClear = $("btn-store-db-clear");
+  const storeSearch = $("store-db-search");
+  if (btnStoreRefresh) btnStoreRefresh.addEventListener("click", () => renderStoreDB());
+  if (storeSearch) storeSearch.addEventListener("input", () => renderStoreDB());
+  if (btnStoreClear) {
+    btnStoreClear.addEventListener("click", () => {
+      // Nur xs_session_* Keys löschen (nicht alle localStorage-Daten)
+      const toDelete = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith("xs_session_")) toDelete.push(k);
+      }
+      if (!toDelete.length) return;
+      if (!confirm(`${toDelete.length} Session-Eintr\u00e4ge l\u00f6schen?`)) return;
+      toDelete.forEach(k => localStorage.removeItem(k));
+      renderStoreDB();
+    });
+  }
   
   // Starten Sie die Wiederherstellung nach einem kurzen Delay
   requestAnimationFrame(() => {
@@ -1928,20 +2131,26 @@ function updateRenderOverlayPosition(x = null, y = null, width = null, height = 
       api.getWindowBounds().catch(() => null)  // 4. IPC: Window-Bounds (optional, parallel!)
     ]);
 
+    debugLog(`[BOOT] loadSession returned: windowDecoration=${session?.windowDecoration || 'N/A'}`);
+    
     // KRITISCH: Nutze IPC-Daten falls verfügbar, sonst localStorage
     try {
       if (decorationStateFromMain !== null) {
+        debugLog(`[BOOT] getWindowDecorationState returned: ${decorationStateFromMain}`);
         state.windowDecoration = decorationStateFromMain;
+        debugLog(`[BOOT] state.windowDecoration set to: ${state.windowDecoration}`);
       } else if (session) {
         state.windowDecoration = session.windowDecoration !== false;
+        debugLog(`[BOOT] Fallback zu session: state.windowDecoration=${state.windowDecoration}`);
       }
     } catch (err) {
+      debugLog(`[BOOT] Failed to get windowDecoration, using localStorage fallback`);
       if (session) {
         state.windowDecoration = session.windowDecoration !== false;
       }
     }
     
-    console.log(`[BOOT] Before updateWindowDecorationDragState: state.windowDecoration=${state.windowDecoration}`);
+    debugLog(`[BOOT] Before updateWindowDecorationDragState: state.windowDecoration=${state.windowDecoration}`);
     updateWindowDecorationDragState();
     
     // OPTIMIERUNG: Window-Setup parallel
@@ -1954,7 +2163,7 @@ function updateRenderOverlayPosition(x = null, y = null, width = null, height = 
     if (session && state.windowBounds && boundsFromMain) {
       if (boundsFromMain.x !== state.windowBounds.x || boundsFromMain.y !== state.windowBounds.y || 
           boundsFromMain.width !== state.windowBounds.width || boundsFromMain.height !== state.windowBounds.height) {
-        console.log(`[BOOT] Syncing windowBounds: stored=(${state.windowBounds.x},${state.windowBounds.y},${state.windowBounds.width}x${state.windowBounds.height}) actual=(${boundsFromMain.x},${boundsFromMain.y},${boundsFromMain.width}x${boundsFromMain.height})`);
+        debugLog(`[BOOT] Syncing windowBounds: stored=(${state.windowBounds.x},${state.windowBounds.y},${state.windowBounds.width}x${state.windowBounds.height}) actual=(${boundsFromMain.x},${boundsFromMain.y},${boundsFromMain.width}x${boundsFromMain.height})`);
         state.windowBounds = { x: boundsFromMain.x, y: boundsFromMain.y, width: boundsFromMain.width, height: boundsFromMain.height };
         saveSession();
       }
@@ -1965,26 +2174,35 @@ function updateRenderOverlayPosition(x = null, y = null, width = null, height = 
     
     // Auto-Login wenn Standard-Profil vorhanden - Login-Screen wird übersprungen
     if (state.activeProfile) {
+      debugLog("[BOOT] Auto-login mit Standard-Profil: " + state.activeProfile.id + " Name: " + state.activeProfile.name);
       const success = await connectWithProfile(state.activeProfile, 15000, true);
+      debugLog("[BOOT] connectWithProfile returned: " + success);
+      debugLog("[BOOT] login-screen.inactive: " + !$("login-screen").classList.contains("active"));
+      debugLog("[BOOT] player-screen.active: " + $("player-screen").classList.contains("active"));
       if (success) {
-        // Auto-login erfolgreich
+        debugLog("[BOOT] ✓ Auto-login erfolgreich - Player-Screen aktiv");
       } else {
+        debugLog("[BOOT] ✗ Auto-login fehlgeschlagen - zeige Login-Screen");
         // Falls Auto-Login fehlschlägt: Login-Screen anzeigen
         $("login-screen").classList.add("active");
         $("player-screen").classList.remove("active");
         updateWindowDecorationDragState();
         // Bounds aktualisieren für korrekte Layout-Berechnung
         setTimeout(sendBounds, 50);
+        debugLog("[BOOT] Nach Fehler - login-screen.active: " + $("login-screen").classList.contains("active"));
       }
     } else {
+      debugLog("[BOOT] Kein Standard-Profil vorhanden, zeige Login-Screen");
       // Keine activeProfile: Login-Screen anzeigen (bereits .active von HTML)
       $("login-screen").classList.add("active");
       $("player-screen").classList.remove("active");
       updateWindowDecorationDragState();
       // Bounds aktualisieren für korrekte Layout-Berechnung
       setTimeout(sendBounds, 50);
+      debugLog("[BOOT] login-screen.active: " + $("login-screen").classList.contains("active"));
     }
   } catch (err) {
+    debugLog("[PROFILE] loadProfilesFromDisk failed: " + (err?.message || err));
     $("profile-list").innerHTML = '<div style="font-size:12px;color:var(--text2);font-family:var(--mono);padding:4px 0">Profiles could not be loaded</div>';
     $("login-screen").classList.add("active");
     $("player-screen").classList.remove("active");
@@ -2155,6 +2373,7 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
   }
 
   try {
+    debugLog("[PROFILE] connectWithProfile profileId=" + profile.id + " auto=" + auto);
     const normalizedUrl = normalizeUrl(profile.url);
     const client = new XtreamClient({ baseUrl: normalizedUrl, username: profile.username, password: profile.password, timeout: 15000 });
     const auth = await withTimeout(client.authenticate(), timeoutMs, "Verbindungstimeout");
@@ -2211,18 +2430,6 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     });
 
     initEPGStore().catch(err => console.warn("[EPG-STORE] init failed", err));
-
-    // KRITISCH: Initialisiere mpv ERST nach erfolgreicher Anmeldung
-    // Das verhindert Race Condition bei App-Start (mpv wartet auf Login-Screen)
-    try {
-      const mpvResult = await api.initMpv();
-      debugLog("[LOGIN] mpv initialized: " + (mpvResult.success ? "OK" : "FAILED"));
-      if (!mpvResult.success) {
-        console.error("[LOGIN] mpv init failed:", mpvResult.message);
-      }
-    } catch (err) {
-      console.error("[LOGIN] api.initMpv() failed:", err.message || err);
-    }
 
     (async () => {
       try {
@@ -2380,30 +2587,27 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
 // ── Profile ───────────────────────────────────────────────────────────────────
 
 async function loadProfilesFromDisk() {
-  _addLog("[PROFILE] loadProfilesFromDisk called");
+  debugLog("[PROFILE] loadProfilesFromDisk");
   let store = { profiles: [], activeProfileId: null };
   try {
-    _addLog("[PROFILE] Calling api.profilesLoad()");
     const result = await api.profilesLoad();
-    _addLog("[PROFILE] api.profilesLoad() returned: " + JSON.stringify(result).substring(0, 200));
     if (result && Array.isArray(result.profiles)) {
       store = {
         profiles: Array.isArray(result.profiles) ? result.profiles : [],
         activeProfileId: result.activeProfileId || null,
       };
-      _addLog("[PROFILE] Loaded " + store.profiles.length + " profiles from result");
     } else {
-      _addLog("[PROFILE] profilesLoad returned invalid data: " + typeof result);
+      debugLog("[PROFILE] profilesLoad returned invalid data");
     }
   } catch (err) {
-    _addLog("[PROFILE] profilesLoad failed: " + (err?.message || err));
+    debugLog("[PROFILE] profilesLoad failed: " + (err?.message || err));
     // Legacy fallback: localStorage-based profiles (vorherige Version)
     try {
       const saved = localStorage.getItem("xtream-profiles");
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && Array.isArray(parsed.profiles)) {
-          _addLog("[PROFILE] localStorage fallback profiles loaded " + parsed.profiles.length);
+          debugLog("[PROFILE] localStorage fallback profiles loaded " + parsed.profiles.length);
           store = {
             profiles: parsed.profiles,
             activeProfileId: parsed.activeProfileId || null,
@@ -2411,7 +2615,7 @@ async function loadProfilesFromDisk() {
         }
       }
     } catch (err2) {
-      _addLog("[PROFILE] localStorage fallback failed: " + (err2?.message || err2));
+      debugLog("[PROFILE] localStorage fallback failed: " + (err2?.message || err2));
     }
   }
 
@@ -2423,8 +2627,8 @@ async function loadProfilesFromDisk() {
     await api.profilesSetActive(state.activeProfile.id);
   }
 
-  _addLog("[PROFILE] loaded " + state.profiles.length + " profiles");
-  _addLog("[PROFILE] activeProfile: " + (state.activeProfile ? state.activeProfile.id + " (" + state.activeProfile.name + ")" : "NONE"));
+  debugLog("[PROFILE] loaded " + state.profiles.length + " profiles");
+  debugLog("[PROFILE] activeProfile: " + (state.activeProfile ? state.activeProfile.id + " (" + state.activeProfile.name + ")" : "NONE"));
   renderProfiles();
 
   if (state.activeProfile) {
@@ -2438,17 +2642,11 @@ async function loadProfilesFromDisk() {
 }
 
 function renderProfiles() {
-  _addLog("[PROFILE] renderProfiles() called with " + state.profiles.length + " profiles");
   const profileList = $("profile-list");
-  if (!profileList) {
-    _addLog("[PROFILE] ERROR: profile-list element not found in DOM");
-    return;
-  }
   if (!state.profiles.length) {
     profileList.innerHTML = '<div style="font-size:12px;color:var(--text2);font-family:var(--mono);padding:4px 0">Noch keine Profile — neues anlegen</div>';
     return;
   }
-  _addLog("[PROFILE] Rendering " + state.profiles.length + " profiles to DOM");
   profileList.innerHTML = state.profiles
     .sort((a, b) => b.lastUsed - a.lastUsed)
     .map(p => `
@@ -2728,29 +2926,33 @@ function renderSettingsMenu() {
       else if (item.stateKey === "resumeEnabled") isActive = state.resumeEnabled;
       else if (item.stateKey === "windowDecoration") isActive = state.windowDecoration;
       else if (item.stateKey === "showLogTabs") isActive = state.showLogTabs;
-    } else if (item.type === "font-checkbox") {
-      const diff = Math.abs(state.fontScale - item.scale);
-      isActive = diff < 0.01;
-    } else if (item.type === "icon-checkbox") {
-      const diff = Math.abs(state.imageScale - item.scale);
-      isActive = diff < 0.01;
     }
     
-    if (item.type === "checkbox" || item.type === "font-checkbox" || item.type === "icon-checkbox") {
+    // Render Checkboxes
+    if (item.type === "checkbox") {
       let label = item.label;
       // Fügen Sie Sidebar-Toggle-Hinweis hinzu, wenn inaktiv (rot und bold)
       if (item.id === "sidebar" && !isActive) {
         label += ` <span style="color: #e05252; font-weight: bold;">[Alt+F5]</span>`;
       }
-      // Debug-Logs für alle checkbox types
-      if (item.id === "controls") {
-      } else if (item.id === "window-dec") {
-      } else if (item.id === "sidebar" || item.id === "info" || item.id === "osd" || item.id === "resume-auto" || item.id === "debug-tabs") {
-      }
       return `<label class="settings-checkbox" data-setting-id="${item.id}">
         <input type="checkbox" ${isActive ? "checked" : ""} />
         <span>${label}</span>
       </label>`;
+    }
+    
+    // Render Dropdowns
+    if (item.type === "dropdown") {
+      const currentValue = item.id === "fontScale" ? state.fontScale : state.imageScale;
+      const optionsHTML = item.options.map(opt => 
+        `<option value="${opt.value}" ${Math.abs(currentValue - opt.value) < 0.01 ? "selected" : ""}>${opt.label}</option>`
+      ).join("");
+      return `<div class="settings-dropdown" data-setting-id="${item.id}">
+        <label style="display:block;margin-bottom:4px;font-size:13px;color:var(--text1)">${item.label}</label>
+        <select class="settings-dropdown-select" style="width:100%;padding:6px 8px;background:var(--bg3);color:var(--text0);border:1px solid var(--bg4);border-radius:4px;font-family:var(--mono);cursor:pointer">
+          ${optionsHTML}
+        </select>
+      </div>`;
     }
   }).join("");
   
@@ -2829,28 +3031,27 @@ function renderSettingsMenu() {
         }
         debouncedSaveSession();
         renderSettingsMenu();
-      } else if (settingItem.type === "font-checkbox") {
-        // Schriftgröße ändern
-        applyFontScale(settingItem.scale);
-        // Sidebar neu berechnen falls Tabs nicht mehr passen
-        setTimeout(adjustSidebarForTabs, 50);
-        renderSettingsMenu();
-      } else if (settingItem.type === "icon-checkbox") {
-        // Icon-Größe ändern
-        applyImageScale(settingItem.scale);
-        renderSettingsMenu();
       }
     });
   });
   
-  // Debug: Zeige die aktuellen Checkbox-Zustände NACH dem Rendern
-  const checkboxes = settingsPanel.querySelectorAll(".settings-checkbox");
-  checkboxes.forEach(label => {
-    const input = label.querySelector("input[type='checkbox']");
-    const settingId = label.dataset.settingId;
-    if (input && (settingId === "controls" || settingId === "sidebar")) {
-      console.log(`[renderSettingsMenu] AFTER: ${settingId} input.checked=${input.checked}, state.ui.${settingId === "controls" ? "controls" : "sidebar"}=${settingId === "controls" ? state.ui.controls : state.ui.sidebar}`);
-    }
+  // Event-Handler für Dropdowns
+  const dropdownElements = settingsPanel.querySelectorAll(".settings-dropdown-select");
+  dropdownElements.forEach(select => {
+    select.addEventListener("change", () => {
+      const container = select.closest(".settings-dropdown");
+      const settingId = container.dataset.settingId;
+      const newValue = parseFloat(select.value);
+      
+      if (settingId === "fontScale") {
+        applyFontScale(newValue);
+        setTimeout(adjustSidebarForTabs, 50);
+      } else if (settingId === "iconScale") {
+        applyImageScale(newValue);
+      }
+      renderSettingsMenu();
+      debouncedSaveSession();
+    });
   });
 }
 
@@ -2901,6 +3102,14 @@ async function restoreCategoryAndScroll() {
   if (state.mode === "series") await maybeOpenActiveSeries();
   // Zum aktiven Kanal scrollen (Delay für renderChunked)
   scrollToActiveChannel();
+  
+  // Auto-Resume: Wenn ein Kanal gespeichert ist, diesen automatisch abspielen
+  if (state.selCh && state.filtered) {
+    const channel = state.filtered.find(c => c.stream_id === state.selCh);
+    if (channel) {
+      await selectChannel(channel);
+    }
+  }
 }
 
 // ── Tab-Verwaltung: Automatische Tab-Umschaltung basierend auf Kategorie ───
@@ -3011,14 +3220,20 @@ function renderCats(cats) {
 function scrollToActiveChannel() {
   setTimeout(() => {
     const active = $("ch-list").querySelector(".ch-item.active");
-    if (active) active.scrollIntoView({ block: "nearest" });
+    if (active) {
+      const behavior = state.autoScroll ? { block: "center", behavior: "smooth" } : { block: "nearest" };
+      active.scrollIntoView(behavior);
+    }
   }, 50);
 }
 
 function scrollToActiveCategory() {
   setTimeout(() => {
     const activeCat = $("cat-list").querySelector(".cat-item.active");
-    if (activeCat) activeCat.scrollIntoView({ block: "nearest" });
+    if (activeCat) {
+      const behavior = state.autoScroll ? { block: "center", behavior: "smooth" } : { block: "nearest" };
+      activeCat.scrollIntoView(behavior);
+    }
   }, 50);
 }
 
@@ -3179,59 +3394,66 @@ function decodeEPGTitle(title) {
   return decoded;
 }
 
+/**
+ * VEREINFACHT: Nur EPG-basiert
+ * Wenn kein EPG-Eintrag vorhanden: leerer String
+ * Keine Fallbacks auf channel.id, stream.id, "Live", etc.
+ */
 async function getChannelSubtitle(ch) {
-  // Prioritäts-Kaskade mit Debug-Logging
-  // Hinweis: textContent rendert sicher ohne HTML-Escaping nötig
-  const chName = ch.name || ch.epg_channel_id || "?";
-  epgLog(`[LOAD-START] Versuche Titel für [${chName}]`);
-  
-  // Priorität 1: EPG aus Store (keine Verzögerung)
-  if (_epgStoreReady) {
-    const storeTitle = getCurrentEPGTitleFromStore(ch);
-    if (storeTitle) {
-      const decoded = decodeEPGTitle(storeTitle);
-      if (decoded && decoded.trim()) {
-        const wasBase64 = isBase64String(storeTitle);
-        epgLog(`[LOAD-Store] "${storeTitle}"${wasBase64 ? ' (B64)' : ''} → "${decoded}" [${chName}]`);
-        return decoded;
-      }
-    }
-    epgLog(`[LOAD-Store] Kein Titel gefunden [${chName}]`);
-  } else {
-    epgLog(`[LOAD-Store] EPG-Store nicht bereit [${chName}]`);
+  if (!ch || !ch.now || !ch.now.title) {
+    return ""; // Leerer String wenn kein EPG
   }
-
-  // Priorität 2: API gepollter Titel (ch.now_playing_title)
-  if (ch.now_playing_title) {
-    const decoded = decodeEPGTitle(ch.now_playing_title);
-    if (decoded && decoded.trim()) {
-      const wasBase64 = isBase64String(ch.now_playing_title);
-      epgLog(`[LOAD-API] "${ch.now_playing_title}"${wasBase64 ? ' (B64)' : ''} → "${decoded}" [${chName}]`);
-      return decoded;
-    }
-    epgLog(`[LOAD-API] Dekodierung fehlgeschlagen [${chName}]`);
-  } else {
-    epgLog(`[LOAD-API] Kein now_playing_title [${chName}]`);
-  }
-
-  // Priorität 3: Channel-Flag (ch.now_playing === 1) → verwende Channel-Titel
-  if (ch.now_playing === 1 && ch.name) {
-    const decodedName = _decodeHtmlEntities(ch.name);
-    epgLog(`[LOAD-Flag] now_playing=1 → "${decodedName}" [${chName}]`);
-    return decodedName;
-  }
-  epgLog(`[LOAD-Flag] now_playing !== 1 oder kein ch.name [${chName}]`);
-
-  // Priorität 4: Channel-ID oder "Live"
-  const fallback = ch.epg_channel_id ? _decodeHtmlEntities(ch.epg_channel_id) : "Live";
-  epgLog(`[LOAD-Fallback] → "${fallback}" [${chName}]`);
-  return fallback;
+  return decodeEPGTitle(ch.now.title);
 }
 
-// ── Background-EPG-Updater: Alle 60s EPG aktualisieren ──
+// ── EVENT-BASIERTER Watchdog: Progressbar 100% → neuen SubTitle laden ──────
+let _epgWatchdogInterval = null;
+let _lastEpgRefreshPerChannel = new Map(); // stream_id → timestamp
+let _lastProgressCache = new Map(); // stream_id → progress %
 
-let _epgUpdateTasks = new Map(); // stream_id -> { timer, lastSubtitle }
-let _epgGlobalUpdateInterval = null;
+function startSubtitleWatchdog() {
+  if (_epgWatchdogInterval) return;
+  
+  console.log("[EPG-WATCHDOG] Started (event-based on 100% progress)");
+  _epgWatchdogInterval = setInterval(async () => {
+    if (!state.channels || !state.channels.length) return;
+    if (state.mode !== "live") return;
+    
+    // OPTIMIERT: Nur Progressbar updaten + auf 100% prüfen
+    const visibleElements = document.querySelectorAll("#ch-list .ch-item[data-stream-id]");
+    for (const el of visibleElements) {
+      const streamId = +el.dataset.streamId;
+      const ch = state.channels.find(c => c.stream_id === streamId);
+      if (!ch || !ch.now) continue;
+      
+      // Aktualisiere Progressbar + % Text
+      updateProgressBar(ch);
+      
+      // TRIGGER: Falls Progressbar 100% erreicht → Event triggern für EPG-Reload
+      const progress = _lastProgressCache.get(streamId) || 0;
+      if (progress >= 100) {
+        const lastRefresh = _lastEpgRefreshPerChannel.get(streamId) || 0;
+        const now = Date.now();
+        // Nur einmal pro Minute triggern (verhindert hammering)
+        if (now - lastRefresh > 60000) {
+          const chName = ch.name || "Unknown";
+          const showName = (ch.now && ch.now.title) ? ch.now.title : "—";
+          console.log(`[EPG-WATCHDOG] 100% für "${chName}" | "${showName}" → triggere EPG-Reload`);
+          _lastEpgRefreshPerChannel.set(streamId, now);
+          updateChannelEPGAsync(ch);
+        }
+      }
+    }
+  }, 1000); // 1 Sekunde für responsive Progressbar-Updates
+}
+
+function stopSubtitleWatchdog() {
+  if (_epgWatchdogInterval) {
+    clearInterval(_epgWatchdogInterval);
+    _epgWatchdogInterval = null;
+    console.log("[EPG-WATCHDOG] Stopped");
+  }
+}
 
 function startEPGAutoUpdater() {
   if (_epgGlobalUpdateInterval) return;
@@ -3262,6 +3484,80 @@ function stopEPGAutoUpdater() {
   }
 }
 
+/**
+ * Aktualisiert die Progressbar für einen Kanal (Start→Stop Fortschritt)
+ * Zeigt auch % Wert neben der Progressbar an
+ * @param {object} ch - Channel-Objekt
+ */
+function updateProgressBar(ch) {
+  if (!ch || !ch.now) return;
+  
+  const now = Date.now() / 1000;
+  const start = ch.now.start_timestamp || 0;
+  const stop = ch.now.stop_timestamp || 0;
+  
+  if (start <= 0 || stop <= 0 || stop <= start) return;
+  
+  // Berechne Prozentanteil: (now - start) / (stop - start) * 100
+  const progress = Math.max(0, Math.min(100, ((now - start) / (stop - start)) * 100));
+  
+  // Cache Progress für 100%-Detection im Watchdog
+  _lastProgressCache.set(ch.stream_id, progress);
+  
+  // Update DOM .ch-progress-fill für diesen Channel
+  const progressFill = document.querySelector(
+    `.ch-item[data-stream-id="${ch.stream_id}"] .ch-progress-fill`
+  );
+  if (progressFill) {
+    progressFill.style.width = progress + "%";
+  }
+  
+  // Update Progressbar % Text (neben dem Balken)
+  const progressPercent = document.querySelector(
+    `.ch-item[data-stream-id="${ch.stream_id}"] .ch-progress-percent`
+  );
+  if (progressPercent) {
+    progressPercent.textContent = Math.round(progress) + "%";
+  }
+}
+
+/**
+ * Berechnet und speichert ch.now (aktueller EPG-Eintrag mit ▶-Symbol)
+ * @param {object} ch - Channel-Objekt
+ * @param {array} entries - EPG-Einträge (optional, nutzt sonst EPG-Store)
+ */
+function updateChannelNow(ch, entries) {
+  if (!ch) return;
+  
+  let current = null;
+  
+  // Falls entries übergeben: nutze diese (z.B. von API)
+  if (Array.isArray(entries) && entries.length > 0) {
+    current = getEPGEntryAtNow(entries);
+  } 
+  // Sonst: nutze EPG-Store
+  else if (_epgStoreReady) {
+    const candidates = [ch.epg_channel_id, ch.channel_id, ch.name].filter(c => c);
+    for (const candidate of candidates) {
+      const storeEntries = getEPGForChannel(candidate);
+      if (storeEntries && storeEntries.length > 0) {
+        current = getEPGEntryAtNow(storeEntries);
+        if (current) break;
+      }
+    }
+  }
+  
+  // Speichere ch.now (Objekt oder null)
+  ch.now = current || null;
+  
+  // Setze ch.now_playing_title (für UI-Label und Fallbacks)
+  if (current && current.title) {
+    ch.now_playing_title = XtreamClient.decodeEPG(current.title);
+  } else {
+    ch.now_playing_title = ch.epg_channel_id || "Live";
+  }
+}
+
 async function updateChannelEPGAsync(ch) {
   if (!state.client || !ch.stream_id) return;
   
@@ -3270,15 +3566,14 @@ async function updateChannelEPGAsync(ch) {
     const entries = await state.client.getEPG(ch.stream_id, 50);
     if (!Array.isArray(entries) || !entries.length) return;
     
-    // Neuen Subtitle berechnen
-    const current = getEPGEntryAtNow(entries);
-    const newSubtitle = (current && current.title) 
-      ? XtreamClient.decodeEPG(current.title)
-      : ch.epg_channel_id || "Live";
+    // ch.now berechnen und speichern (der aktuelle EPG-Eintrag mit ▶-Symbol)
+    updateChannelNow(ch, entries);
+    updateProgressBar(ch);  // Update Progressbar nach EPG-Update
     
     // Nur aktualisieren wenn sich der Subtitle geändert hat
     const oldSubtitle = ch.now_playing_title || (ch.epg_channel_id || "Live");
-    if (newSubtitle === oldSubtitle) {
+    const newSubtitle = ch.now_playing_title;
+    if (newSubtitle === oldSubtitle && ch._epgLastFetch) {
       ch._epgData = entries;
       ch._epgLastFetch = Date.now();
       return; // Keine UI-Änderung nötig
@@ -3287,7 +3582,6 @@ async function updateChannelEPGAsync(ch) {
     // Cache + State aktualisieren
     ch._epgData = entries;
     ch._epgLastFetch = Date.now();
-    ch.now_playing_title = newSubtitle;
     
     // NUR das Subtitle-Label aktualisieren (nicht whole DOM)
     const label = document.querySelector(`.ch-item[data-stream-id="${ch.stream_id}"] .ch-now`);
@@ -3382,6 +3676,9 @@ class VirtualChannelScroller {
         this.rendered.delete(idx);
       });
     }
+    
+    // Prefetch EPG für nächste 2 Seiten (Cache-Miss Minimierung)
+    scheduleEPGPrefetch(this.channels);
   }
 }
 
@@ -3418,20 +3715,18 @@ async function renderChannels(channels, cached = false) {
       el.innerHTML = `
         <span class="ch-num">${isPlaying ? "▶" : ch.num}</span>
         ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
-        <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now">–</div></div>
+        <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now"></div><div style="display:flex;gap:6px;align-items:center"><div class="ch-progress-bar"><div class="ch-progress-fill" style="width:0%"></div></div><span class="ch-progress-percent">0%</span></div></div>
         <div class="live-dot"></div>
       `;
-      el.addEventListener("click", () => selectChannel(state.filtered[+el.dataset.idx]));
+      el.addEventListener("click", () => selectChannel(state.filtered[+el.dataset.idx], { scroll: false }));
       return el;
     };
 
     // Use Virtual Scroller (nur sichtbare Items + Buffer)
     _currentVirtualScroller = new VirtualChannelScroller(cl, channels, renderItem);
     
-    // After virtual list init: async load subtitles + start lazy-loading
+    // After virtual list init: async load subtitles
     requestAnimationFrame(() => {
-      startLazyLoadObserver();
-      initLazyLoadImages();
       if (_epgStoreReady) {
         refreshAllChannelSubtitlesChunked(channels);
       }
@@ -3446,28 +3741,27 @@ async function renderChannels(channels, cached = false) {
       return `<div class="ch-item has-num${isPlaying ? " active" : ""}" data-idx="${i}" data-stream-id="${ch.stream_id}">
         <span class="ch-num">${isPlaying ? "▶" : ch.num}</span>
         ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
-        <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now">–</div></div>
+        <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now"></div><div style="display:flex;gap:6px;align-items:center"><div class="ch-progress-bar"><div class="ch-progress-fill" style="width:0%"></div></div><span class="ch-progress-percent">0%</span></div></div>
         <div class="live-dot"></div>
       </div>`;
     }, 200, cached);
 
-    cl.querySelectorAll(".ch-item").forEach(el => el.addEventListener("click", () => selectChannel(state.filtered[+el.dataset.idx])));
+    cl.querySelectorAll(".ch-item").forEach(el => el.addEventListener("click", () => selectChannel(state.filtered[+el.dataset.idx], { scroll: false })));
+    maybePlaySelectedItem();
+
+    // Subtitel laden
+    if (_epgStoreReady) {
+      refreshAllChannelSubtitlesChunked(channels);
+    }
     
-    // Start lazy-loading + subtitles
-    requestAnimationFrame(() => {
-      startLazyLoadObserver();
-      initLazyLoadImages();
-      if (_epgStoreReady) {
-        refreshAllChannelSubtitlesChunked(channels);
-      }
-      maybePlaySelectedItem();
-    });
+    // Starte Watchdog für SubTitle + Progressbar Updates
+    startSubtitleWatchdog();
   }
 }
 
 let _selectChannelGuard = false;  // Verhindert Doppel-play() ohne Race-Condition
 
-async function selectChannel(ch) {
+async function selectChannel(ch, opts = {}) {
   renderVODInfoPanel(null);
   state.selSeriesId = null;
   state.selEpisodeId = null;
@@ -3490,6 +3784,11 @@ async function selectChannel(ch) {
   
   if (activeEl) {
     activeEl.classList.add("active");
+    // Auto-Scroll: Scroll aktives Element mittig in den Viewport (wenn enabled und nicht via Klick)
+    if (state.autoScroll && opts.scroll !== false) {
+      activeEl.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+    
     // EPG-Titel sofort in Label schreiben falls Store bereits bereit
     if (_epgStoreReady) {
       try {
@@ -3515,6 +3814,164 @@ async function selectChannel(ch) {
   queuePlay(url, ch.name);
   // Reset Guard nach einiger Zeit (Falls User zu schnell erneut klickt)
   setTimeout(() => { _selectChannelGuard = false; }, 200);
+}
+
+// ── Kontextmenü: Nur im Info-Panel erlauben (Text kopieren) ────────────────────
+
+document.addEventListener("contextmenu", (e) => {
+  const infoPanel = $("info-panel");
+  
+  // Toggle Auto-Scroll bei Rechtsklick im Info-Panel
+  if (infoPanel && infoPanel.contains(e.target)) {
+    state.autoScroll = !state.autoScroll;
+    console.log("[AUTO-SCROLL] Toggled: " + (state.autoScroll ? "ON" : "OFF"));
+    const feedback = state.autoScroll ? "✓ Auto-Scroll: EIN" : "✗ Auto-Scroll: AUS";
+    if ($("overlay-sub")) $("overlay-sub").textContent = feedback;
+    setTimeout(() => {
+      if ($("overlay-sub")) $("overlay-sub").textContent = "";
+    }, 2000);
+    
+    // Nach Toggle: Sofort zum aktiven Element scrollen (wenn Auto-Scroll aktiviert)
+    if (state.autoScroll) {
+      scrollToActiveChannel();
+      scrollToActiveCategory();
+    }
+    
+    // Erlauben: Standard Browser-Kontextmenü wird auch angezeigt
+    return;
+  }
+  
+  // Nicht im Info-Panel: Kontextmenü verhindern
+  e.preventDefault();
+});
+
+// ── Info-Store: Cache geparste Xtream-API Infos, Title-Match = no-reload ──────
+
+class XtreamInfoStore {
+  constructor(maxSize = 500) {
+    this.maxSize = maxSize;
+    this.store = new Map();  // key: stream_id, value: { title, parsed_info, timestamp }
+    this.titleIndex = new Map();  // key: title_hash, value: stream_id
+  }
+  
+  _hashTitle(title) {
+    // Einfacher Hash: für Title-Deduplication
+    return title ? title.trim().toLowerCase().substring(0, 50) : "";
+  }
+  
+  get(streamId) {
+    if (!this.store.has(streamId)) return null;
+    const entry = this.store.get(streamId);
+    // TTL: 30 Minuten
+    if (Date.now() - entry.timestamp > 30 * 60 * 1000) {
+      this.store.delete(streamId);
+      return null;
+    }
+    return entry.parsed_info;
+  }
+  
+  set(streamId, title, parsedInfo) {
+    if (!streamId) return;
+    
+    // Entferne alten Eintrag falls vorhanden
+    if (this.store.has(streamId)) {
+      const oldTitle = this._hashTitle(this.store.get(streamId).title);
+      this.titleIndex.delete(oldTitle);
+      this.store.delete(streamId);
+    }
+    
+    // Wenn voll: ältesten Eintrag löschen
+    if (this.store.size >= this.maxSize) {
+      const firstKey = this.store.keys().next().value;
+      const oldEntry = this.store.get(firstKey);
+      const oldTitleHash = this._hashTitle(oldEntry.title);
+      this.titleIndex.delete(oldTitleHash);
+      this.store.delete(firstKey);
+    }
+    
+    // Speichere neuen Eintrag
+    const titleHash = this._hashTitle(title);
+    this.store.set(streamId, {
+      title,
+      parsed_info: parsedInfo,
+      timestamp: Date.now()
+    });
+    this.titleIndex.set(titleHash, streamId);
+  }
+  
+  getByTitle(title) {
+    // Title-Match: keine neue API-Anfrage wenn bereits gecacht
+    const titleHash = this._hashTitle(title);
+    const streamId = this.titleIndex.get(titleHash);
+    if (streamId) {
+      return this.get(streamId);
+    }
+    return null;
+  }
+  
+  clear() {
+    this.store.clear();
+    this.titleIndex.clear();
+  }
+}
+
+const _xtreamInfoStore = new XtreamInfoStore(500);
+
+// ── EPG Cache-Miss Minimierung: 2-Seiten-Prefetch für >500 Items ──────────────
+
+let _epgPrefetchScheduled = false;
+
+/**
+ * Prefetch EPG-Einträge für Kanäle außerhalb des aktuellen Viewports
+ * Für >500 Items: x2 Bereich um 2-seitenweise Scrolls abzudecken
+ */
+function scheduleEPGPrefetch(channels) {
+  if (_epgPrefetchScheduled || !_epgStoreReady) return;
+  if (!channels || channels.length < 500) return;  // Nur für große Listen
+  
+  _epgPrefetchScheduled = true;
+  
+  // Scheduling mit requestIdleCallback für async Prefetch
+  if ("requestIdleCallback" in window) {
+    requestIdleCallback(() => {
+      _prefetchEPGForNextPages(channels);
+      _epgPrefetchScheduled = false;
+    }, { timeout: 2000 });
+  } else {
+    // Fallback: setTimeout
+    setTimeout(() => {
+      _prefetchEPGForNextPages(channels);
+      _epgPrefetchScheduled = false;
+    }, 500);
+  }
+}
+
+function _prefetchEPGForNextPages(channels) {
+  const cl = $("ch-list");
+  const scrollTop = cl.scrollTop;
+  const viewportHeight = cl.clientHeight;
+  const itemHeight = 64;  // Geschätzte Höhe
+  
+  // Berechne aktuell sichtbare Indices (+ 2x Buffer für x2-Bereich)
+  const startIdx = Math.max(0, Math.floor(scrollTop / itemHeight) - itemHeight);
+  const endIdx = Math.min(channels.length, Math.ceil((scrollTop + viewportHeight) / itemHeight) + itemHeight);
+  
+  // Prefetch EPG für Kanäle in diesem Bereich
+  for (let i = startIdx; i < endIdx; i++) {
+    const ch = channels[i];
+    if (!ch || !ch.epg_channel_id) continue;
+    
+    // Prüfe ob EPG bereits im Store
+    const entries = getEPGForChannel(ch.epg_channel_id);
+    if (!entries || entries.length === 0) {
+      // Trigger EPG-Abruf im Hintergrund (ohne UI-Blockierung)
+      if (state.client && typeof state.client.getEPG === "function") {
+        state.client.getEPG(ch.stream_id, 50).catch(() => {});
+      }
+    }
+  }
+  
+  epgLog("[EPG-PREFETCH] Bereich " + startIdx + "-" + endIdx + " von " + channels.length);
 }
 
 // ── EPG ───────────────────────────────────────────────────────────────────────
@@ -3956,6 +4413,16 @@ async function initEPGStore() {
   _epgStoreReady = true;
   epgLog("[EPG-STORE] Fertig: " + epgStore.size + " Kanaleinträge empfangen und zusammengeführt");
 
+  // Initialisiere ch.now für alle Kanäle (aktueller EPG-Eintrag mit ▶-Symbol)
+  if (state.channels && Array.isArray(state.channels)) {
+    for (const ch of state.channels) {
+      if (ch && ch.epg_channel_id) {
+        updateChannelNow(ch);
+      }
+    }
+    epgLog("[EPG-STORE] Initialisiert ch.now für " + state.channels.length + " Kanäle");
+  }
+
   // Alle sichtbaren Kanal-Labels in der Senderliste mit aktivem EPG-Titel befüllen
   if (state.mode === "live") {
     refreshAllChannelSubtitlesChunked(state.filtered);
@@ -4040,18 +4507,18 @@ function refreshAllChannelSubtitlesChunked(channels = null) {
         // 2. Cache nicht vorhanden - von EPG laden
         cacheMissCount++;
         const entries = getEPGForChannel(ch.epg_channel_id);
+        
+        // Berechne und speichere ch.now (aktueller EPG-Eintrag mit ▶-Symbol)
         const active = entries.find(e => now >= e.start_timestamp && now < e.stop_timestamp);
+        ch.now = active || null;
+        updateProgressBar(ch);  // Update Progressbar
 
         let newTitle = "";
         if (active && active.title) {
           // ✓ Nutze einheitliche Dekodier-Funktion (Base64 + HTML-Entities)
           newTitle = decodeEPGTitle(active.title);
         }
-
-        // Fallback auf channel_id wenn kein gültiger Titel
-        if (!newTitle || newTitle === "[Ungültige Zeichenfolge]") {
-          newTitle = ch.epg_channel_id || ch.name || "Live";
-        }
+        // Wenn kein aktiver EPG-Eintrag: leerer String (keine Fallbacks)
 
         // In Cache speichern
         setChannelSubtitleToCache(ch.stream_id, newTitle);
@@ -4162,14 +4629,8 @@ async function loadEPG(streamId) {
     shortEpgUrl.searchParams.set("password", state.client.pass);
     epgLog("[EPG] short_epg URL: " + shortEpgUrl.toString());
 
-    // OPTIMIERUNG: Request Coalescing - verhindere parallel EPG-Requests
-    const entries = await coalescedLoadEPG(streamId, 50);
-    if (!entries) {
-      container.innerHTML = '<div class="epg-placeholder">No EPG available</div>';
-      epgLog("[EPG] No entries (coalesced)");
-      return;
-    }
-    epgLog("[EPG] " + entries.length + " entries received (coalesced)");
+    const entries = await state.client.getEPG(streamId, 50);
+    epgLog("[EPG] " + entries.length + " entries received");
     // Normalize immediately: ensure all entries use start_timestamp and stop_timestamp
     const normalized = entries.map(e => ({
       ...e,
@@ -4409,6 +4870,7 @@ $("btn-epg-refresh").addEventListener("click", () => {
 
 async function loadVOD() {
   epgLog("[LOAD] loadVOD");
+  stopSubtitleWatchdog();  // Stop Watchdog wenn nicht im Live-Modus
   if (state._apiCache.vod) {
     epgLog("[LOAD] vod: aus Cache");
     const c = state._apiCache.vod;
@@ -4654,7 +5116,7 @@ function findFirstEpisodeInSeries(seriesInfo) {
   return null;
 }
 
-async function renderVODList(items, cached = false) {
+function renderVODList(items, cached = false) {
   const cl=$("ch-list");
   if(!items.length){cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Filme</div>';return;}
   
@@ -4663,44 +5125,46 @@ async function renderVODList(items, cached = false) {
     _currentVirtualScroller.destroy();
     _currentVirtualScroller = null;
   }
-
-  // Cache scroll position BEFORE clearing
-  const scrollKey = getScrollCacheKey();
-  cacheScrollPosition(scrollKey);
   
-  // Clear container
+  // Clear container + scroll position
   cl.innerHTML = '';
-
-  // OPTIMIERUNG: Virtual Scrolling für 100+ VODs (sonst renderChunked)
-  if (items.length > 100) {
-    // Virtual Scrolling für große VOD-Listen
-    const renderItem = (v, i) => {
-      const hue = (v.stream_id * 83) % 360;
-      const coverUrl = v.stream_icon || v.cover || "";
-      const el = document.createElement("div");
-      el.className = "ch-item vod-item";
-      el.dataset.idx = i;
-      el.innerHTML = `
-        <div class="vod-cover-wrapper">
-          ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, v.name.slice(0,3).toUpperCase(), "vod-icon")}
-          <div class="vod-play-button" title="Stream starten">
-            <svg viewBox="0 0 24 24" width="48" height="48"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
-          </div>
+  cl.scrollTop = 0;
+  
+  renderChunked(cl, items, (v, i) => {
+    const hue=(v.stream_id*83)%360;
+    const coverUrl = v.stream_icon || v.cover || "";
+    const activeClass = state.selCh === v.stream_id ? " active" : "";
+    const ratingLabel = getVodRatingLabel(v);
+    return `<div class="ch-item vod-item${activeClass}" data-idx="${i}">
+      <div class="vod-cover-wrapper">
+        ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, v.name.slice(0,3).toUpperCase(), "vod-icon")}
+        <div class="vod-play-button" data-play-idx="${i}" title="Stream starten">
+          <svg viewBox="0 0 24 24" width="48" height="48"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
         </div>
-        <div class="ch-info"><div class="ch-name">${v.name}</div><div class="ch-now">${v.container_extension?.toUpperCase()||"VOD"} · ${getVodRatingLabel(v)}</div></div>
-      `;
-      
-      el.addEventListener("click", async (e) => {
+      </div>
+      <div class="ch-info"><div class="ch-name">${v.name}</div><div class="ch-now">${v.container_extension?.toUpperCase()||"VOD"} · ${ratingLabel}</div></div>
+    </div>`;
+  }, 200, cached).then(() => {
+    // OPTIMIERUNG: Cache querySelectorAll Resultat
+    const chItems = cl.querySelectorAll(".ch-item");
+    
+    chItems.forEach(el=>{
+      el.addEventListener("click",async(e)=>{
         if (e.target.closest(".vod-play-button")) return;
-        const v = state.filtered[+el.dataset.idx];
-        state.selCh = null;
+        const v=state.filtered[+el.dataset.idx];
+        // Verwende gecachte chItems statt neuer querySelectorAll
+        chItems.forEach(x=>x.classList.remove("active"));
+        // NICHT als aktiv markieren beim Cover-Klick (nur Info zeigen)
+        // el.classList.add("active");  <- ENTFERNT
+        state.selCh = null;  // Nicht speichern - nur Info anzeigen
         saveSession();
-        $("overlay-title").textContent = v.name;
+        $("overlay-title").textContent=v.name;
         epgLog("[SELECT] vod: " + v.name);
         showRenderOverlay("Laden…");
         renderVODInfoPanel(null);
         try {
           const vodInfo = await state.client.getVODInfo(v.stream_id);
+          console.log("[VOD] get_vod_info response:", vodInfo);
           renderVODInfoPanel(vodInfo);
         } catch (err) {
           console.warn("[VOD] get_vod_info failed", err);
@@ -4708,99 +5172,34 @@ async function renderVODList(items, cached = false) {
         }
         hideRenderOverlay();
       });
-      
       const playBtn = el.querySelector(".vod-play-button");
       if (playBtn) {
-        playBtn.addEventListener("click", (e) => {
+        playBtn.addEventListener("click", (e)=>{
           e.stopPropagation();
-          const v = state.filtered[+el.dataset.idx];
+          const v=state.filtered[+el.dataset.idx];
+          // Verwende gecachte chItems statt neuer querySelectorAll
+          chItems.forEach(x=>x.classList.remove("active"));
           el.classList.add("active");
           state.selCh = v.stream_id;
           state.selChPerMode[state.mode] = v.stream_id;
           saveSession();
-          const url = state.client.vodUrl(v.stream_id, v.container_extension || "mp4");
+          const url=state.client.vodUrl(v.stream_id,v.container_extension||"mp4");
           state.lastPlayInfo = { url, title: v.name };
-          $("overlay-title").textContent = v.name;
+          $("overlay-title").textContent=v.name;
           epgLog("[PLAY] vod: " + v.name);
           queuePlay(url, v.name);
         });
       }
-      return el;
-    };
-
-    _currentVirtualScroller = new VirtualChannelScroller(cl, items, renderItem);
-    requestAnimationFrame(() => {
-      maybePlaySelectedItem();
-      restoreScrollPosition(scrollKey);
-      initLazyLoadImages();
     });
-  } else {
-    // Small lists: renderChunked
-    await renderChunked(cl, items, (v, i) => {
-      const hue=(v.stream_id*83)%360;
-      const coverUrl = v.stream_icon || v.cover || "";
-      const activeClass = state.selCh === v.stream_id ? " active" : "";
-      const ratingLabel = getVodRatingLabel(v);
-      return `<div class="ch-item vod-item${activeClass}" data-idx="${i}">
-        <div class="vod-cover-wrapper">
-          ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, v.name.slice(0,3).toUpperCase(), "vod-icon")}
-          <div class="vod-play-button" data-play-idx="${i}" title="Stream starten">
-            <svg viewBox="0 0 24 24" width="48" height="48"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
-          </div>
-        </div>
-        <div class="ch-info"><div class="ch-name">${v.name}</div><div class="ch-now">${v.container_extension?.toUpperCase()||"VOD"} · ${ratingLabel}</div></div>
-      </div>`;
-    }, 200, cached).then(() => {
-      const chItems = cl.querySelectorAll(".ch-item");
-      chItems.forEach(el=>{
-        el.addEventListener("click",async(e)=>{
-          if (e.target.closest(".vod-play-button")) return;
-          const v=state.filtered[+el.dataset.idx];
-          chItems.forEach(x=>x.classList.remove("active"));
-          state.selCh = null;
-          saveSession();
-          $("overlay-title").textContent=v.name;
-          epgLog("[SELECT] vod: " + v.name);
-          showRenderOverlay("Laden…");
-          renderVODInfoPanel(null);
-          try {
-            const vodInfo = await state.client.getVODInfo(v.stream_id);
-            renderVODInfoPanel(vodInfo);
-          } catch (err) {
-            console.warn("[VOD] get_vod_info failed", err);
-            renderVODInfoPanel(null);
-          }
-          hideRenderOverlay();
-        });
-        const playBtn = el.querySelector(".vod-play-button");
-        if (playBtn) {
-          playBtn.addEventListener("click", (e)=>{
-            e.stopPropagation();
-            const v=state.filtered[+el.dataset.idx];
-            chItems.forEach(x=>x.classList.remove("active"));
-            el.classList.add("active");
-            state.selCh = v.stream_id;
-            state.selChPerMode[state.mode] = v.stream_id;
-            saveSession();
-            const url=state.client.vodUrl(v.stream_id,v.container_extension||"mp4");
-            state.lastPlayInfo = { url, title: v.name };
-            $("overlay-title").textContent=v.name;
-            epgLog("[PLAY] vod: " + v.name);
-            queuePlay(url, v.name);
-          });
-        }
-      });
-      restoreScrollPosition(scrollKey);
-      maybePlaySelectedItem();
-      initLazyLoadImages();
-    });
-  }
+    maybePlaySelectedItem();
+  });
 }
 
 // ── Serien ────────────────────────────────────────────────────────────────────
 
 async function loadSeries() {
   epgLog("[LOAD] loadSeries");
+  stopSubtitleWatchdog();  // Stop Watchdog wenn nicht im Live-Modus
   if (state._apiCache.series) {
     epgLog("[LOAD] series: aus Cache");
     const c = state._apiCache.series;
@@ -4828,7 +5227,7 @@ async function loadSeries() {
   }
 }
 
-async function renderSeriesList(items, cached = false) {
+function renderSeriesList(items, cached = false) {
   const cl=$("ch-list");
   if(!items.length){cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Serien</div>';return;}
   
@@ -4837,39 +5236,40 @@ async function renderSeriesList(items, cached = false) {
     _currentVirtualScroller.destroy();
     _currentVirtualScroller = null;
   }
-
-  // Cache scroll position BEFORE clearing
-  const scrollKey = getScrollCacheKey();
-  cacheScrollPosition(scrollKey);
   
-  // Clear container
+  // Clear container + scroll position
   cl.innerHTML = '';
-
-  // OPTIMIERUNG: Virtual Scrolling für 100+ Serien (sonst renderChunked)
-  if (items.length > 100) {
-    const renderItem = (s, i) => {
-      const hue = (s.series_id * 61) % 360;
-      const coverUrl = s.cover || s.stream_icon || "";
-      const isPlaying = state.selEpisodeId && String(state.selSeriesId) === String(s.series_id);
-      const el = document.createElement("div");
-      el.className = `ch-item vod-item${isPlaying ? " active" : ""}`;
-      el.dataset.idx = i;
-      el.dataset.type = "series";
-      el.innerHTML = `
-        <div class="vod-cover-wrapper">
-          ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, s.name.slice(0,3).toUpperCase(), "vod-icon")}
-          <div class="vod-play-button" title="Episoden laden">
-            <svg viewBox="0 0 24 24" width="48" height="48"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
-          </div>
+  cl.scrollTop = 0;
+  
+  renderChunked(cl, items, (s, i) => {
+    const hue=(s.series_id*61)%360;
+    const coverUrl = s.cover || s.stream_icon || "";
+    const isPlaying = state.selEpisodeId && String(state.selSeriesId) === String(s.series_id);
+    const activeClass = isPlaying ? " active" : "";
+    return `<div class="ch-item vod-item${activeClass}" data-idx="${i}" data-type="series">
+      <div class="vod-cover-wrapper">
+        ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, s.name.slice(0,3).toUpperCase(), "vod-icon")}
+        <div class="vod-play-button" data-play-idx="${i}" title="Episoden laden">
+          <svg viewBox="0 0 24 24" width="48" height="48"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
         </div>
-        <div class="ch-info"><div class="ch-name">${s.name}</div><div class="ch-now">${s.genre||"Serie"} · ${s.rating||"–"} ★</div></div>
-        <span style="color:var(--text2);font-size:11px;padding-right:4px">${isPlaying ? "▶" : ""}</span>
-      `;
-      
-      el.addEventListener("click", async (e) => {
+      </div>
+      <div class="ch-info"><div class="ch-name">${s.name}</div><div class="ch-now">${s.genre||"Serie"} · ${s.rating||"–"} ★</div></div>
+      <span style="color:var(--text2);font-size:11px;padding-right:4px">${isPlaying ? "▶" : ""}</span>
+    </div>`;
+  }, 200, cached).then(() => {
+    // OPTIMIERUNG: Cache querySelectorAll Resultat
+    const seriesItems = cl.querySelectorAll(".ch-item[data-type='series']");
+    
+    seriesItems.forEach(el=>{
+      el.addEventListener("click",async(e)=>{
         if (e.target.closest(".vod-play-button")) return;
         const s = state.filtered[+el.dataset.idx];
+        // Verwende gecachte seriesItems statt neuer querySelectorAll
+        seriesItems.forEach(x=>x.classList.remove("active"));
+        // NICHT als aktiv markieren beim Cover-Klick (nur Info zeigen)
+        // el.classList.add("active");  <- ENTFERNT
         state.selSeriesId = String(s.series_id);
+        // Setze selEpisodeId auf null - Cover-Klick zeigt nur Info, startet keinen Stream
         state.selEpisodeId = null;
         saveSession();
         $("overlay-title").textContent = s.name;
@@ -4878,76 +5278,21 @@ async function renderSeriesList(items, cached = false) {
         await loadSeriesInfo(s);
         hideRenderOverlay();
       });
-      
       const playBtn = el.querySelector(".vod-play-button");
       if (playBtn) {
-        playBtn.addEventListener("click", (e) => {
+        playBtn.addEventListener("click", (e)=>{
           e.stopPropagation();
           const s = state.filtered[+el.dataset.idx];
+          // Verwende gecachte seriesItems statt neuer querySelectorAll
+          seriesItems.forEach(x=>x.classList.remove("active"));
           el.classList.add("active");
           epgLog("[PLAY] series: " + s.name);
           openSeries(s);
         });
       }
-      return el;
-    };
-
-    _currentVirtualScroller = new VirtualChannelScroller(cl, items, renderItem);
-    requestAnimationFrame(() => {
-      scrollToActiveSeriesSeason();
-      restoreScrollPosition(scrollKey);
-      initLazyLoadImages();
     });
-  } else {
-    // Small lists: renderChunked
-    await renderChunked(cl, items, (s, i) => {
-      const hue=(s.series_id*61)%360;
-      const coverUrl = s.cover || s.stream_icon || "";
-      const isPlaying = state.selEpisodeId && String(state.selSeriesId) === String(s.series_id);
-      const activeClass = isPlaying ? " active" : "";
-      return `<div class="ch-item vod-item${activeClass}" data-idx="${i}" data-type="series">
-        <div class="vod-cover-wrapper">
-          ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, s.name.slice(0,3).toUpperCase(), "vod-icon")}
-          <div class="vod-play-button" data-play-idx="${i}" title="Episoden laden">
-            <svg viewBox="0 0 24 24" width="48" height="48"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
-          </div>
-        </div>
-        <div class="ch-info"><div class="ch-name">${s.name}</div><div class="ch-now">${s.genre||"Serie"} · ${s.rating||"–"} ★</div></div>
-        <span style="color:var(--text2);font-size:11px;padding-right:4px">${isPlaying ? "▶" : ""}</span>
-      </div>`;
-    }, 200, cached).then(() => {
-      const seriesItems = cl.querySelectorAll(".ch-item[data-type='series']");
-      seriesItems.forEach(el=>{
-        el.addEventListener("click",async(e)=>{
-          if (e.target.closest(".vod-play-button")) return;
-          const s = state.filtered[+el.dataset.idx];
-          seriesItems.forEach(x=>x.classList.remove("active"));
-          state.selSeriesId = String(s.series_id);
-          state.selEpisodeId = null;
-          saveSession();
-          $("overlay-title").textContent = s.name;
-          epgLog("[SELECT] series: " + s.name);
-          showRenderOverlay("Laden…");
-          await loadSeriesInfo(s);
-          hideRenderOverlay();
-        });
-        const playBtn = el.querySelector(".vod-play-button");
-        if (playBtn) {
-          playBtn.addEventListener("click", (e)=>{
-            e.stopPropagation();
-            const s = state.filtered[+el.dataset.idx];
-            seriesItems.forEach(x=>x.classList.remove("active"));
-            el.classList.add("active");
-            epgLog("[PLAY] series: " + s.name);
-            openSeries(s);
-          });
-        }
-      });
-      restoreScrollPosition(scrollKey);
-      scrollToActiveSeriesSeason();
-      initLazyLoadImages();
-    });
-  }
+    scrollToActiveSeriesSeason();
+  });
 }
 
 async function loadSeriesInfo(series) {
@@ -5074,6 +5419,7 @@ async function openSeries(series, preserveEpisodeId = false) {
 
 async function loadRadio() {
   epgLog("[LOAD] loadRadio");
+  stopSubtitleWatchdog();  // Stop Watchdog wenn nicht im Live-Modus
   // Verstecke alte VOD/Series Stream-Info
   renderVODInfoPanel(null);
   showRenderOverlay("Lade Radio…");
@@ -5122,7 +5468,7 @@ async function loadRadio() {
 }
 }
 
-async function renderRadioList(items, cached = false) {
+function renderRadioList(items, cached = false) {
   const cl = $("ch-list");
   if (!items.length) {
     cl.innerHTML = '<div class="cat-item" style="color:var(--text2);padding:12px">Keine Radio-Sender</div>';
@@ -5134,65 +5480,29 @@ async function renderRadioList(items, cached = false) {
     _currentVirtualScroller.destroy();
     _currentVirtualScroller = null;
   }
-
-  // Cache scroll position BEFORE clearing
-  const scrollKey = getScrollCacheKey();
-  cacheScrollPosition(scrollKey);
   
-  // Clear container
+  // Clear container + scroll position
   cl.innerHTML = '';
-
-  // OPTIMIERUNG: Virtual Scrolling für 100+ Radio-Sender (sonst renderChunked)
-  if (items.length > 100) {
-    const renderItem = (ch, i) => {
-      const abbr = ch.name.replace(/[^A-Z0-9]/gi, "").slice(0, 3).toUpperCase() || "RD";
-      const hue = (ch.stream_id * 53) % 360;
-      const isPlaying = state.selCh === ch.stream_id;
-      const el = document.createElement("div");
-      el.className = `ch-item has-num${isPlaying ? " active" : ""}`;
-      el.dataset.idx = i;
-      el.innerHTML = `
-        <span class="ch-num">${isPlaying ? "▶" : ch.num}</span>
-        ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
-        <div class="ch-info">
-          <div class="ch-name">${ch.name}</div>
-          <div class="ch-now" style="color:var(--green);font-size:10px">♪ Radio</div>
-        </div>
-        <div class="live-dot"></div>
-      `;
-      el.addEventListener("click", () => selectRadio(state.filtered[+el.dataset.idx]));
-      return el;
-    };
-
-    _currentVirtualScroller = new VirtualChannelScroller(cl, items, renderItem);
-    requestAnimationFrame(() => {
-      maybePlaySelectedItem();
-      restoreScrollPosition(scrollKey);
-      initLazyLoadImages();
-    });
-  } else {
-    // Small lists: renderChunked
-    await renderChunked(cl, items, (ch, i) => {
-      const abbr = ch.name.replace(/[^A-Z0-9]/gi,"").slice(0,3).toUpperCase() || "RD";
-      const hue  = (ch.stream_id * 53) % 360;
-      const isPlaying = state.selCh === ch.stream_id;
-      return `<div class="ch-item has-num${isPlaying?" active":""}" data-idx="${i}">
-        <span class="ch-num">${isPlaying ? "▶" : ch.num}</span>
-        ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
-        <div class="ch-info">
-          <div class="ch-name">${ch.name}</div>
-          <div class="ch-now" style="color:var(--green);font-size:10px">♪ Radio</div>
-        </div>
-        <div class="live-dot"></div>
-      </div>`;
-    }, 200, cached).then(() => {
-      cl.querySelectorAll(".ch-item").forEach(el =>
-        el.addEventListener("click", () => selectRadio(state.filtered[+el.dataset.idx])));
-      restoreScrollPosition(scrollKey);
-      maybePlaySelectedItem();
-      initLazyLoadImages();
-    });
-  }
+  cl.scrollTop = 0;
+  
+  renderChunked(cl, items, (ch, i) => {
+    const abbr = ch.name.replace(/[^A-Z0-9]/gi,"").slice(0,3).toUpperCase() || "RD";
+    const hue  = (ch.stream_id * 53) % 360;
+    const isPlaying = state.selCh === ch.stream_id;
+    return `<div class="ch-item has-num${isPlaying?" active":""}" data-idx="${i}">
+      <span class="ch-num">${isPlaying ? "▶" : ch.num}</span>
+      ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
+      <div class="ch-info">
+        <div class="ch-name">${ch.name}</div>
+        <div class="ch-now" style="color:var(--green);font-size:10px">♪ Radio</div>
+      </div>
+      <div class="live-dot"></div>
+    </div>`;
+  }, 200, cached).then(() => {
+    cl.querySelectorAll(".ch-item").forEach(el =>
+      el.addEventListener("click", () => selectRadio(state.filtered[+el.dataset.idx])));
+    maybePlaySelectedItem();
+  });
 }
 
 async function selectRadio(ch) {
@@ -5446,6 +5756,16 @@ function mpvLog(msg) {
   if (!_logPausedState["log"]) _refreshMpvLog();
 }
 
+function debugLog(msg) {
+  if (!msg || typeof msg !== "string") return;
+  const trimmed = msg.trim();
+  if (!trimmed || trimmed === _lastDebugLogMessage) return;
+  _lastDebugLogMessage = trimmed;
+  const line = `[${_ts()}] ${trimmed}`;
+  _debugLogBuffer.push(line);
+  if (_debugLogBuffer.length > 1000) _debugLogBuffer.shift();
+  if (state.activePanel === "debug-log" && !_logPausedState["debug-log"]) _refreshDebugLog();
+}
 
 
 // ── Lade-Fortschrittsbalken für Kanalliste ───────────────────────────────────
