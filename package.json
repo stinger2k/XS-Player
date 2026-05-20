@@ -1,6 +1,6 @@
 {
   "name": "xtream-player",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Xtream Codes Media Player with GPU/NV12 decoding via mpv",
   "main": "dist/main/main.js",
   "scripts": {

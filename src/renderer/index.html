@@ -145,6 +145,7 @@
       <button class="ptab log-tab" data-panel="epg-log">EPG-Log</button>
       <button class="ptab log-tab" data-panel="api-log">API-Log</button>
       <button class="ptab log-tab" data-panel="log">mpv-Log</button>
+      <button class="ptab log-tab" data-panel="ipc-log">IPC-Log</button>
       <button class="ptab log-tab" data-panel="debug-log">Debug-Log</button>
       <button class="ptab" data-panel="store-db">Store-DB</button>
       <span id="panel-toggle-icon" class="panel-toggle-icon">▲</span>
@@ -164,7 +165,7 @@
         <div class="info-item"><span class="ik">GPU</span><span class="iv ok" id="inf-gpu">–</span></div>
         <div class="info-item"><span class="ik">Sample Rate</span><span class="iv" id="inf-fmt">–</span></div>
         <div class="info-item"><span class="ik">Protokoll</span><span class="iv" id="inf-proto">–</span></div>
-        <div class="info-item"><span class="ik">Status</span><span class="iv ok" id="inf-status">Bereit</span></div>
+        <div class="info-item"><span class="ik">Tracks</span><span class="iv" id="inf-status">–</span></div>
         <div class="info-item"><span class="ik">Resolution</span><span class="iv" id="inf-profile">–</span></div>
         <div class="info-item"><span class="ik">Framerate</span><span class="iv" id="inf-mpv">–</span></div>
       </div>
@@ -200,6 +201,14 @@
         <input type="text" id="mpv-log-search" class="log-search" data-panel="log" placeholder="Log filtern..." />
       </div>
       <pre id="panel-log-content" class="log-content"></pre>
+    </div>
+    <div class="panel-body hidden log-panel" id="panel-ipc-log">
+      <div class="log-toprow">
+        <button type="button" class="log-toggle log-btn" data-panel="ipc-log" title="Pause/Weiter">⏸</button>
+        <button type="button" class="log-clear log-btn" data-panel="ipc-log" title="Log löschen">🗑</button>
+        <input type="text" id="ipc-log-search" class="log-search" data-panel="ipc-log" placeholder="IPC filtern..." />
+      </div>
+      <pre id="panel-ipc-log-content" class="log-content"></pre>
     </div>
     <div class="panel-body hidden log-panel" id="panel-debug-log">
       <div class="log-toprow">

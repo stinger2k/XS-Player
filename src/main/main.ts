@@ -225,6 +225,7 @@ class MpvManager {
   private parentCheckInterval: ReturnType<typeof setInterval> | null = null;
   private electronHwndCache: string | null = null;
   private initAbort: AbortController | null = null;
+  private _initPromise: Promise<void> | null = null; // Lock: verhindert parallele init()-Aufrufe
   private windowDecorated = true;
   private lastAppliedBounds: { x: number; y: number; width: number; height: number } | null = null;
 
@@ -520,6 +521,38 @@ class MpvManager {
     } catch {}
   }
 
+  // ── Re-Embed: Vollständige SetParent+Z-Order Wiederherstellung (z.B. nach idle) ────────────
+
+  private async reEmbed(): Promise<void> {
+    if (!this.mpvHwnd || this._mpvHidden) return;
+    const electronHwnd = this.getElectronHwnd();
+    if (!electronHwnd) return;
+    console.log("[EMBED] reEmbed: Vollständiges Re-Embedding HWND=" + this.mpvHwnd);
+    this.doSetParent(this.mpvHwnd, electronHwnd);
+    await this.sleep(50);
+    this.lastAppliedBounds = null;
+    this.doMoveWindow(this.mpvHwnd);
+    await this.sleep(50);
+    const mpvHwnd = this.mpvHwnd;
+    const ts = Date.now();
+    runPs([
+      "Add-Type -Language CSharp -TypeDefinition @'",
+      "using System; using System.Runtime.InteropServices;",
+      "public class ZR" + ts + " {",
+      "  public const int HWND_BOTTOM = -1;",
+      "  public const uint SWP_NOSIZE = 0x0001;",
+      "  public const uint SWP_NOMOVE = 0x0002;",
+      "  public const uint SWP_NOACTIVATE = 0x0010;",
+      "  [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr h, int a, int x, int y, int cx, int cy, uint f);",
+      "  [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int cmd);",
+      "}",
+      "'@",
+      `[ZR${ts}]::ShowWindow([IntPtr]${mpvHwnd}, 8) | Out-Null`,
+      `[ZR${ts}]::SetWindowPos([IntPtr]${mpvHwnd}, [ZR${ts}]::HWND_BOTTOM, 0, 0, 0, 0, [ZR${ts}]::SWP_NOSIZE -bor [ZR${ts}]::SWP_NOMOVE -bor [ZR${ts}]::SWP_NOACTIVATE) | Out-Null`,
+    ], "xs_reembed_" + ts + ".ps1", 2000);
+    console.log("[EMBED] reEmbed: Abgeschlossen");
+  }
+
   // ── LAZY Parent-Check: Asynchron statt blockierend, selten statt alle 2 Sekunden ──────────
 
   private startParentCheck(): void {
@@ -764,9 +797,21 @@ class MpvManager {
 
   async init(): Promise<void> {
     if (this.process || this.existingPid) { console.log("[MPV] init: already running or attached"); return; }
+
+    // Wenn bereits ein Init läuft → max. 10s warten, dann abbrechen
+    if (this._initPromise) {
+      console.log("[MPV] init: already in progress — waiting (max 10s)");
+      const timeout = new Promise<void>((_, reject) => setTimeout(() => reject(new Error("init timeout")), 10000));
+      try { await Promise.race([this._initPromise, timeout]); } catch (e) { console.warn("[MPV] init wait aborted:", e); }
+      return;
+    }
+
     console.log("[MPV] init: starting");
     if (this.initAbort) this.initAbort.abort();
     this.initAbort = new AbortController();
+
+    let _initResolve!: () => void;
+    this._initPromise = new Promise<void>(res => { _initResolve = res; });
     
     // Reset Embed-Failure-Counter für neuen Init-Versuch
     this.embedFailureCount = 0;
@@ -778,6 +823,7 @@ class MpvManager {
       await this.embedMpv(existingPid);
       await this.sleep(20);
       this.disableMpvInput();
+      _initResolve(); this._initPromise = null;
       return;
     }
 
@@ -835,18 +881,6 @@ class MpvManager {
           this.emit("mpv:error", { message: "Stream-Fehler: " + maskSensitiveData(m.trim().split("\n")[0]) });
         }
 
-        // Auto-Restart bei "Stream ends prematurely"
-        if (m.includes("Stream ends prematurely") && this.lastPlayUrl) {
-          console.log("[MPV] Stream ends prematurely → auto-restart");
-          this._playing = false;
-          setTimeout(() => {
-            if (this.lastPlayUrl) {
-              this._playing = true;
-              this.sendIpc({ command: ["loadfile", this.lastPlayUrl, "replace"] });
-            }
-          }, 1000);
-        }
-
         // mpv stderr → an Renderer für mpv-Log Panel (maskiere sensitive Daten)
         this.emit("mpv:stderr", maskSensitiveData(m));
       } catch {}
@@ -895,8 +929,85 @@ class MpvManager {
 	
 	await this.sleep(20);
     this.disableMpvInput();
+    this.startIpcListener();
+    _initResolve(); this._initPromise = null;
 	
+  }
 
+  // ── Persistente IPC-Listener-Verbindung für mpv-Events ────────────────────
+  private _ipcListenerSocket: import("net").Socket | null = null;
+
+  private startIpcListener(): void {
+    if (this._ipcListenerSocket) return; // Bereits aktiv
+    const net = require("net") as typeof import("net");
+    const connect = () => {
+      const s = net.createConnection(this.ipcPath);
+      this._ipcListenerSocket = s;
+      let buf = "";
+
+      s.on("connect", () => {
+        console.log("[MPV-IPC] Persistenter Event-Listener verbunden");
+      });
+
+      s.on("data", (d: Buffer) => {
+        buf += d.toString();
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? ""; // Unvollständige letzte Zeile aufheben
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          // Rohdaten ans Renderer-IPC-Log schicken
+          this.emit("mpv:ipc-rx", trimmed);
+          try {
+            const msg = JSON.parse(trimmed);
+            if (msg.event === "end-file") {
+              const reason = msg.reason ?? "unknown";
+              console.log("[MPV-IPC] end-file event:", reason);
+              // _playing zurücksetzen damit play(sameUrl) nicht durch Dedup geblockt wird
+              this._playing = false;
+              this.emit("mpv:eof", { reason });
+              if (reason === "error") {
+                this.emit("mpv:error", { message: msg.file_error ?? "Stream-Fehler (end-file: error)" });
+              }
+            } else if (msg.event === "idle") {
+              // mpv ist in Idle-State → vollständiges Re-Embedding (SetParent + Z-Order + MoveWindow)
+              // doMoveWindow allein reicht nicht, da der Parent-Bezug verloren gehen kann.
+              console.log("[MPV-IPC] idle event → vollständiges Re-Embedding");
+              if (this.mpvHwnd && this.embedded && !this._mpvHidden) {
+                this.reEmbed();
+              }
+            } else if (msg.event === "playback-restart") {
+              // Neuer Stream läuft — Embedding-Position nochmals korrigieren.
+              // lastAppliedBounds zurücksetzen damit doMoveWindow nicht durch Change-Detection
+              // übersprungen wird wenn die Fenstergröße dieselbe ist wie vor dem Idle-State.
+              if (this.mpvHwnd && this.embedded && !this._mpvHidden) {
+                this.lastAppliedBounds = null;
+                setTimeout(() => {
+                  if (this.mpvHwnd && this.embedded) this.doMoveWindow(this.mpvHwnd);
+                }, 50);
+              }
+            }
+          } catch { /* kein gültiges JSON — ignorieren */ }
+        }
+      });
+
+      s.on("error", (err: NodeJS.ErrnoException) => {
+        if (err.code !== "ENOENT" && err.code !== "ECONNREFUSED") {
+          console.warn("[MPV-IPC] Listener-Fehler:", err.message);
+        }
+        this._ipcListenerSocket = null;
+      });
+
+      s.on("close", () => {
+        this._ipcListenerSocket = null;
+        // Reconnect nur wenn mpv noch läuft
+        if (this.process || this.existingPid) {
+          setTimeout(connect, 1000);
+        }
+      });
+    };
+    // Kurze Verzögerung — IPC-Socket braucht Moment nach Init
+    setTimeout(connect, 200);
   }
 
   // ── Maus- und Tastatur-Bindings in mpv deaktivieren ───────────────────────
@@ -1012,10 +1123,12 @@ class MpvManager {
 
   private sendIpc(cmd: object) {
     try {
+      const raw = JSON.stringify(cmd);
+      this.emit("mpv:ipc-tx", raw);
       const net = require("net");
       const s = net.createConnection(this.ipcPath);
       s.setTimeout(200, () => { try { s.destroy(); } catch {} });
-      s.on("connect", () => { try { s.write(JSON.stringify(cmd) + "\n"); s.end(); } catch {} });
+      s.on("connect", () => { try { s.write(raw + "\n"); s.end(); } catch {} });
       s.on("error", () => {});
     } catch {}
   }

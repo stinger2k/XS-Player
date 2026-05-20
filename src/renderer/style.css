@@ -118,6 +118,8 @@ input, textarea, select, button {
   transition: background 0.1s; flex-shrink: 0;
 }
 .btn-icon:hover { background: var(--bg4); }
+.btn-icon.danger { color: var(--red); }
+.btn-icon.danger:hover { color: var(--red); background: var(--bg4); }
 
 /* ── Profile ─────────────────────────────────────────────────────────────── */
 .profile-header {
@@ -429,7 +431,7 @@ body.window-decoration-off .resize-handles {
   top: 50%;
   transform: translateY(-50%);
   color: var(--acc);
-  font-size: 10px;
+  font-size: calc(13px * var(--font-scale));
 }
 .ch-item.active.has-num .ch-num {
   color: transparent;
@@ -444,7 +446,7 @@ body.window-decoration-off .resize-handles {
 }
 .ch-info { flex: 1; min-width: 0; }
 .ch-name { font-size: calc(12px * var(--font-scale)); font-weight: 500; color: var(--text0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ch-now  { font-family: var(--mono); font-size: calc(10px * var(--font-scale)); color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
+.ch-now  { font-family: var(--mono); font-size: calc(12px * var(--font-scale)); color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
 
 /* Progressbar: EPG-Fortschritt (Start→Stop → Now) */
 .ch-progress-bar {
@@ -540,7 +542,7 @@ body.window-decoration-off .resize-handles {
 }
 .settings-checkbox:hover { background: rgba(255,255,255,0.04); }
 .settings-checkbox input[type=checkbox] {
-  appearance: none; -webkit-appearance: none;
+  -webkit-appearance: none; appearance: none;
   width: 13px; height: 13px; border-radius: 3px;
   border: 0.5px solid var(--border2); background: var(--bg3);
   cursor: pointer; flex-shrink: 0; transition: all 0.12s;

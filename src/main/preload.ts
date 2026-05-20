@@ -37,6 +37,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onError:     (cb: (d: any) => void) => ipcRenderer.on("mpv:error",      (_, d) => cb(d)),
   onCodecInfo: (cb: (d: any) => void) => ipcRenderer.on("mpv:codec-info", (_, d) => cb(d)),
   onMpvLog:    (cb: (d: any) => void) => ipcRenderer.on("mpv:stderr",     (_, d) => cb(d)),
+  onMpvEof:    (cb: (d: any) => void) => ipcRenderer.on("mpv:eof",        (_, d) => cb(d)),
+  onMpvIpcRx:  (cb: (d: string) => void) => ipcRenderer.on("mpv:ipc-rx", (_, d) => cb(d)),
+  onMpvIpcTx:  (cb: (d: string) => void) => ipcRenderer.on("mpv:ipc-tx", (_, d) => cb(d)),
   onDebug:     (cb: (d: any) => void) => ipcRenderer.on("main:debug",    (_, d) => cb(d)),
   onResize:    (cb: () => void)       => ipcRenderer.on("mpv:resize",      () => cb()),
 

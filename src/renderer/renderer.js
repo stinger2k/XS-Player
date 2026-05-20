@@ -1,4 +1,4 @@
-/**
+﻿/**
  * XStream Player — Renderer v4
  * Vollbild-Player · Rechtsklick-UI · Profil-System
  */
@@ -485,6 +485,11 @@ function queuePlay(url, title) {
     return;
   }
   _pendingPlay = null;
+  // Deduplizierung: gleiche URL spielt bereits (laut mpv-Rückmeldung) → Anforderung verwerfen
+  if (state.playing && _activePlayUrl && _activePlayUrl === url) {
+    epgLog("[PLAY] skip: same URL already playing – " + title);
+    return;
+  }
   // FIX: api.play() mit Retry-Logic bei Fehler (exponential backoff)
   (async () => {
     for (let attempt = 0; attempt <= 2; attempt++) {
@@ -515,11 +520,13 @@ function maybePlaySelectedItem() {
   if (state.playing || !state.lastPlayInfo || !state.lastPlayInfo.url) return;
   // Skip wenn selectChannel() gerade spielen gestartet hat
   if (_selectChannelGuard) { epgLog("[PLAY] skipped (selectChannel already queued)"); return; }
-  const list = $("ch-list");
-  if (!list) return;
-  const active = list.querySelector(".ch-item.active");
-  if (!active) return;
-  epgLog("[PLAY] active selection visible, starting playback: " + state.lastPlayInfo.title);
+  // Bei Virtual Scroller ist das aktive Item möglicherweise nicht im DOM (außerhalb Viewport).
+  // state.selCh + lastPlayInfo sind ausreichende Guards – kein DOM-Check nötig.
+  const hasSelection = state.selCh
+    ? state.filtered?.some(c => c.stream_id === state.selCh)
+    : $('ch-list')?.querySelector('.ch-item.active') !== null;
+  if (!hasSelection) return;
+  epgLog("[PLAY] resuming playback: " + state.lastPlayInfo.title);
   api.play(state.lastPlayInfo.url, state.lastPlayInfo.title).catch(err => console.error("[PLAY ERROR]", err));
 }
 
@@ -573,9 +580,8 @@ function imgTag(remoteUrl, cssClass, hue, abbr, fallbackClass = "") {
   if (!remoteUrl) {
     return `<div class="ch-icon ${fallbackClass}" style="background:hsl(${hue},40%,20%);color:hsl(${hue},70%,65%)">${abbr}</div>`;
   }
-  // Gecachte Blob-URL verwenden falls vorhanden, sonst direkt remote-URL
   const src = _imgCache.get(remoteUrl) || remoteUrl;
-  return `<img src="${src}" data-src="${remoteUrl}" class="${cssClass}" onload="window._cacheImg(this)" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" />`
+  return `<img src="${src}" data-src="${remoteUrl}" class="${cssClass}" loading="lazy" onload="window._cacheImg(this)" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" />`
     + `<div class="ch-icon ${fallbackClass} ch-icon-fallback" style="display:none;background:hsl(${hue},40%,20%);color:hsl(${hue},70%,65%)">${abbr}</div>`;
 }
 
@@ -715,6 +721,7 @@ const _logPausedState = {
   "renderer-log": false,
   "epg-log": false,
   "api-log": false,
+  "ipc-log": false,
   "debug-log": false
 };
 const _logFilterState = {
@@ -722,12 +729,14 @@ const _logFilterState = {
   "renderer-log": "",
   "epg-log": "",
   "api-log": "",
+  "ipc-log": "",
   "debug-log": ""
 };
 const _mpvLogBuffer = [];
 const _rendererLogBuffer = [];
 const _epgLogBuffer = [];
-const _apiLogBuffer = [];  // Für API, Profil, Auswahl und Wiedergabe Tracking
+const _apiLogBuffer = [];
+const _ipcLogBuffer = [];
 const _debugLogBuffer = [];
 // OPTIMIERUNG: Flags um JSON.stringify() bei jeden Log zu sparen (bei XMLTV mit 10000+ Programmen)
 let _epgLoggedMissingStart = false;
@@ -762,7 +771,7 @@ function switchPanel(panel) {
   document.querySelectorAll(".ptab").forEach(b => {
     b.classList.toggle("active", b.dataset.panel === panel);
   });
-  ["panel-now-next","panel-stream-info","panel-renderer-log","panel-epg-log","panel-api-log","panel-log","panel-debug-log","panel-store-db"].forEach(id =>
+  ["panel-now-next","panel-stream-info","panel-renderer-log","panel-epg-log","panel-api-log","panel-log","panel-ipc-log","panel-debug-log","panel-store-db"].forEach(id =>
     $(id).classList.toggle("hidden", id !== "panel-" + panel));
 
   const active = $("panel-" + panel);
@@ -775,7 +784,7 @@ function switchPanel(panel) {
   }
 
   // Logs: zum letzten Eintrag, StreamInfo: letzte Scrollposition wiederherstellen
-  if (panel === "renderer-log" || panel === "epg-log" || panel === "log" || panel === "debug-log") {
+  if (panel === "renderer-log" || panel === "epg-log" || panel === "log" || panel === "ipc-log" || panel === "debug-log") {
     _refreshCurrentLogPanel();
     active.scrollTop = active.scrollHeight;
   } else if (panel === "api-log") {
@@ -874,7 +883,7 @@ function updateLogTabsVisibility() {
     if (btn) btn.style.display = state.showLogTabs ? "inline-flex" : "none";
   });
   // Wenn Debug-Tabs ausgeblendet werden und ein Log-Tab aktiv ist, zurück zu now-next
-  if (!state.showLogTabs && ["renderer-log", "epg-log", "log", "debug-log"].includes(state.activePanel)) {
+  if (!state.showLogTabs && ["renderer-log", "epg-log", "log", "ipc-log", "debug-log"].includes(state.activePanel)) {
     state.activePanel = "now-next";
     switchPanel("now-next");
   }
@@ -1557,6 +1566,9 @@ function setUI(key, visible, options = {}) {
       dragZoneLeft.classList.add("hidden");
       dragZoneRight.classList.remove("hidden");
     }
+    // X-Button rot färben wenn OSD ausgeblendet
+    const btnClose = $("btn-close-sidebar");
+    if (btnClose) btnClose.classList.toggle("danger", !visible);
     // WICHTIG: Genug Zeit für DOM-Reflow nach CSS-Änderungen
     // Konsistenz: Info-Panel Sichtbarkeit nach OSD-Toggle synchronisieren
     setTimeout(() => {
@@ -1719,12 +1731,7 @@ if (mpvClickCatcher) {
       debouncedSaveSession();
       // Wenn Info-Panel wieder sichtbar → zu allen aktiven Elementen scrollen (nach UI-Animation)
       if (infoNextVisible) {
-        setTimeout(() => {
-          scrollToActiveChannel();       // Live/VOD/Radio Kanäle
-          scrollToActiveCategory();      // Kategorien
-          scrollToActiveEpgEntry();      // EPG-Einträge
-          scrollToActiveSeriesSeason();  // Serien-Jahreszeiten
-        }, 250);
+        setTimeout(() => scrollAllActive(), 250);
       }
     }
     
@@ -1758,9 +1765,10 @@ document.addEventListener("keydown", (e) => {
     
     if (!state._uiAllHidden) {
       // ─── UI AUSBLENDEN ───────────────────────────────────────
-      // Speichere aktuelle Zustände BEVOR alles ausgeblendet wird
+      // Speichere aktuelle Zustände BEVOR alles ausgeblendet wird (inkl. sidebarCollapsed)
       state._uiSavedStates = {
         sidebar: state.ui.sidebar,
+        sidebarCollapsed: state.ui.sidebarCollapsed,  // X-Button Status mitmerken
         info: state.ui.info,
         controls: state.ui.controls,
         osd: state.ui.osd,
@@ -1802,13 +1810,16 @@ document.addEventListener("keydown", (e) => {
       }
       
     } else {
-      // ─── UI EINBLENDEN (aus Settings-Menü Einstellungen lesen) ───
-      // Lese aus enabled Flags was eingeblendet werden soll
+      // ─── UI EINBLENDEN ───────────────────────────────────────
+      // Alt+F5 blendet IMMER alle UI-Elemente ein (inkl. Sidebar re-enable)
+      // → sidebarEnabled wird auf true gesetzt falls es false war
+      if (!state.ui.sidebarEnabled) state.ui.sidebarEnabled = true;
+      
       const toRestore = {
-        sidebar: state.ui.sidebarEnabled,        // Nur wenn in Settings aktiviert
-        info: state.ui.infoEnabled,              // Nur wenn in Settings aktiviert
-        controls: state.ui.controlsEnabled,      // Nur wenn in Settings aktiviert
-        osd: state.ui.osdEnabled,                // Nur wenn in Settings aktiviert
+        sidebar: true,                           // Sidebar immer einblenden
+        info: state.ui.infoEnabled,
+        controls: state.ui.controlsEnabled,
+        osd: state.ui.osdEnabled,
       };
       
       // Überprüfe ob Overlay sichtbar ist BEVOR restore
@@ -1826,6 +1837,10 @@ document.addEventListener("keydown", (e) => {
       setUI("info", toRestore.info);
       setUI("controls", toRestore.controls);
       setUI("osd", toRestore.osd);
+      
+      // Wenn Sidebar vor dem Ausblenden per X eingeklappt war: beim Restore wieder öffnen
+      // (Alt+F5 soll Sidebar explizit wieder einblenden, unabhängig vom X-Button-Status)
+      // sidebarCollapsed wurde durch setUI("sidebar") bereits auf false gesetzt → nichts zu tun
       
       // Overlay-Schutz nur einmal
       const overlayWasVisible = !($("player-overlay")).classList.contains("hidden");
@@ -2052,12 +2067,14 @@ debugLog("[BOOT] renderer startup");
     setTimeout(restoreCatScrollHeightDelayed, 50);
   });
 
-  api.onPlaying(({ title }) => {
+  api.onPlaying(({ title, url }) => {
     console.log("[UI] onPlaying:", title);
     const displayTitle = title || state.lastPlayInfo?.title || "Active";
     setStatus("live", "Play");
     $("player-overlay").classList.add("hidden");
     $("osd-channel").textContent = displayTitle;
+    // Merke die URL die mpv tatsächlich spielt (für Deduplizierungs-Check in queuePlay)
+    _activePlayUrl = url || state.lastPlayInfo?.url || null;
     state.playing = true;
     state.paused = false;
     $("btn-play-pause").textContent = "⏸";
@@ -2066,9 +2083,10 @@ debugLog("[BOOT] renderer startup");
     $("seek-timeline").classList.toggle("hidden", !isVodOrSeries);
     if (isVodOrSeries) startSeekUpdater();
     else stopSeekUpdater();
-    // OPTIMIERUNG: Video-Info nur EINMAL laden (nicht alle 5 Sekunden)
-    // Resolution, FPS, Sample-Rate ändern sich während Playback nicht → lazy-load
-    refreshMpvVideoInfo();
+    // Stream-Info einmalig beim Play-Start laden
+    refreshStreamInfo();
+    // Fail-Debounce zurücksetzen bei neuem Stream
+    if (_streamFailDebounceTimer) { clearTimeout(_streamFailDebounceTimer); _streamFailDebounceTimer = null; }
     // Bounds nochmal forcieren nach Streamstart
     setTimeout(sendBounds, 100);
   });
@@ -2083,16 +2101,36 @@ debugLog("[BOOT] renderer startup");
     updateOverlayPosition(_lastMpvBounds.x, _lastMpvBounds.y, _lastMpvBounds.width, _lastMpvBounds.height);
     $("seek-timeline").classList.add("hidden");
     stopSeekUpdater();
-    // Video-Info updater nicht mehr nötig (lazy-load only)
+    // Fail-Debounce zurücksetzen bei Stream-Stop
+    if (_streamFailDebounceTimer) { clearTimeout(_streamFailDebounceTimer); _streamFailDebounceTimer = null; }
   });
   api.onError(({ message }) => { setStatus("err", "Fehler"); console.log("[ERROR]", message); });
-  api.onCodecInfo(info => { parseCodecInfo(info); });
-  // mpv stderr/stdout → direkt ins mpv-Log Panel und OSD-Status-Parsen
-  api.onMpvLog(msg => {
-    parseCodecInfo(msg);
-    mpvLog(msg);
+  // mpv stderr → direkt ins mpv-Log Panel
+  api.onMpvLog(msg => { mpvLog(msg); });
+  // end-file Event via mpv IPC (sauberer als Log-Parsing)
+  api.onMpvEof(({ reason }) => {
+    ipcLog("<", `{"event":"end-file","reason":"${reason}"}`);
+    if (_streamFailDebounceTimer) { clearTimeout(_streamFailDebounceTimer); _streamFailDebounceTimer = null; }
+    if (reason === "eof" && state.playing && state.mode === "live" && state.lastPlayInfo?.url) {
+      console.log("[WATCHDOG] end-file eof → Stream-Neustart:", state.lastPlayInfo.title);
+      _streamFailDebounceTimer = setTimeout(() => {
+        _streamFailDebounceTimer = null;
+        if (state.playing && state.lastPlayInfo?.url) {
+          api.play(state.lastPlayInfo.url, state.lastPlayInfo.title)
+            .catch(err => console.error("[WATCHDOG restart]", err));
+        }
+      }, 2000);
+    } else if (reason === "error") {
+      // Stream-Ladefehler: state.playing zurücksetzen damit UI korrekt reagiert
+      state.playing = false;
+      setStatus("err", "Stream-Fehler");
+      epgLog("[WATCHDOG] end-file error: " + (state.lastPlayInfo?.title || "?"));
+    }
+    // reason === "stop" / "quit": kein Neustart, kein Fehler-Status
   });
   api.onDebug(msg => debugLog(msg));
+  api.onMpvIpcRx(raw => ipcLog("<", raw));
+  api.onMpvIpcTx(raw => ipcLog(">", raw));
 
   // ── Panel-spezifische Toggle Buttons ──
   document.querySelectorAll(".log-toggle").forEach(btn => {
@@ -2430,6 +2468,7 @@ async function connectWithProfile(profile, timeoutMs = 15000, auto = false) {
     });
 
     initEPGStore().catch(err => console.warn("[EPG-STORE] init failed", err));
+    _loadMetaStores(); // VOD/Serien Persistent Store aus localStorage laden
 
     (async () => {
       try {
@@ -3100,13 +3139,17 @@ async function restoreCategoryAndScroll() {
     else renderChannels(state.filtered, true).catch(err => console.error("[renderChannels]", err));
   }
   if (state.mode === "series") await maybeOpenActiveSeries();
-  // Zum aktiven Kanal scrollen (Delay für renderChunked)
-  scrollToActiveChannel();
+  // Alle aktiven Elemente konsistent zentrieren (identisch zum Rechtsklick-Toggle-Ablauf)
+  scrollAllActive();
   
-  // Auto-Resume: Wenn ein Kanal gespeichert ist, diesen automatisch abspielen
-  if (state.selCh && state.filtered) {
+  // Auto-Resume: Nur im Live/Radio-Modus selectChannel() aufrufen
+  // (VOD/Serien haben eigene Play-Logik; selectChannel() baut Live-URLs)
+  if ((state.mode === "live" || state.mode === "radio") && state.selCh && state.filtered) {
     const channel = state.filtered.find(c => c.stream_id === state.selCh);
     if (channel) {
+      // rAF abwarten: VirtualScroller._update() muss rendered-Map befüllen,
+      // bevor refresh() aufgerufen wird — sonst findet refresh() nichts
+      await new Promise(resolve => requestAnimationFrame(resolve));
       await selectChannel(channel);
     }
   }
@@ -3194,6 +3237,16 @@ function renderCats(cats) {
   // OPTIMIERUNG: Cache querySelectorAll Resultat um nicht bei jedem Click zu querien
   const catItems = catList.querySelectorAll(".cat-item");
   catItems.forEach(el => {
+    // Hover-Prefetch: EPG für Top-50 Kanäle der Kategorie im Leerlauf vor-cachen
+    el.addEventListener("mouseenter", () => {
+      const id = el.dataset.id;
+      const chs = id ? state.channels.filter(c => c.category_id === id).slice(0, 50) : state.channels.slice(0, 50);
+      if (chs.length && _epgStoreReady) {
+        const cb = () => _prefetchEPGForRange(chs, 0, chs.length);
+        if ("requestIdleCallback" in window) requestIdleCallback(cb, { timeout: 2000 });
+        else setTimeout(cb, 300);
+      }
+    }, { passive: true });
     el.addEventListener("click", () => {
       // Entferne active von allen cat-items
       catItems.forEach(x => x.classList.remove("active"));
@@ -3207,11 +3260,8 @@ function renderCats(cats) {
       else if (state.mode === "vod") renderVODList(state.filtered);
       else if (state.mode === "radio") renderRadioList(state.filtered);
       else renderChannels(state.filtered).catch(err => console.error("[renderChannels]", err));
-      // Nach Render: zum aktuell spielenden Kanal scrollen
-      scrollToActiveChannel();
-      scrollToActiveCategory();
-      scrollToActiveEpgEntry();
-      scrollToActiveSeriesSeason();
+      // Nach Render: alle aktiven Elemente konsistent zentrieren (identisch zum Rechtsklick-Toggle)
+      scrollAllActive();
     });
   });
 }
@@ -3219,6 +3269,13 @@ function renderCats(cats) {
 // Zum aktuell wiedergegebenen Kanal in der Senderliste scrollen
 function scrollToActiveChannel() {
   setTimeout(() => {
+    const idx = state.filtered ? state.filtered.findIndex(c => c.stream_id === state.selCh) : -1;
+    // Virtual Scroller: scrollToIndex() auch wenn Item nicht im DOM ist
+    if (idx >= 0 && _currentVirtualScroller) {
+      _currentVirtualScroller.scrollToIndex(idx, state.autoScroll ? "smooth" : "instant");
+      return;
+    }
+    // Fallback: DOM-Suche für kleine Listen (kein Virtual Scroller)
     const active = $("ch-list").querySelector(".ch-item.active");
     if (active) {
       const behavior = state.autoScroll ? { block: "center", behavior: "smooth" } : { block: "nearest" };
@@ -3244,8 +3301,20 @@ function scrollToActiveSeriesSeason() {
     const activeEpisode = container.querySelector(".ch-item.active[data-ep-id]");
     const activeSeries = container.querySelector(".ch-item.active[data-type='series']");
     const active = activeEpisode || activeSeries || container.querySelector(".ch-item.active");
-    if (active) active.scrollIntoView({ block: "nearest" });
+    if (active) {
+      const behavior = state.autoScroll ? { block: "center", behavior: "smooth" } : { block: "nearest" };
+      active.scrollIntoView(behavior);
+    }
   }, 50);
+}
+
+// Einheitlicher Scroll-Einstiegspunkt — spiegelt exakt den Rechtsklick-Toggle-Ablauf
+// Ruft alle Scroll-Funktionen in konsistenter Reihenfolge auf
+function scrollAllActive() {
+  scrollToActiveChannel();       // ch-list: Live/VOD/Serien — zentriert gemäß autoScroll
+  scrollToActiveCategory();      // cat-list: aktive Kategorie zentrieren
+  scrollToActiveSeriesSeason();  // Episode/Serien-Item zentrieren (respektiert autoScroll)
+  scrollToActiveEpgEntry();      // EPG-Panel: aktuellen Eintrag sichtbar machen
 }
 
 function scrollToActiveEpgEntry() {
@@ -3401,7 +3470,8 @@ function decodeEPGTitle(title) {
  */
 async function getChannelSubtitle(ch) {
   if (!ch || !ch.now || !ch.now.title) {
-    return ""; // Leerer String wenn kein EPG
+    // Kein EPG-Titel → Channel-Name als Fallback
+    return ch?.name || "";
   }
   return decodeEPGTitle(ch.now.title);
 }
@@ -3410,40 +3480,45 @@ async function getChannelSubtitle(ch) {
 let _epgWatchdogInterval = null;
 let _lastEpgRefreshPerChannel = new Map(); // stream_id → timestamp
 let _lastProgressCache = new Map(); // stream_id → progress %
+let _streamFailDebounceTimer = null; // Watchdog: Stream-Ausfall Debounce
 
 function startSubtitleWatchdog() {
   if (_epgWatchdogInterval) return;
   
   console.log("[EPG-WATCHDOG] Started (event-based on 100% progress)");
-  _epgWatchdogInterval = setInterval(async () => {
+  _epgWatchdogInterval = setInterval(() => {
     if (!state.channels || !state.channels.length) return;
     if (state.mode !== "live") return;
     
-    // OPTIMIERT: Nur Progressbar updaten + auf 100% prüfen
+    // Sichtbare Elements snapshot — NodeList einmalig aufnehmen
     const visibleElements = document.querySelectorAll("#ch-list .ch-item[data-stream-id]");
-    for (const el of visibleElements) {
-      const streamId = +el.dataset.streamId;
-      const ch = state.channels.find(c => c.stream_id === streamId);
-      if (!ch || !ch.now) continue;
-      
-      // Aktualisiere Progressbar + % Text
-      updateProgressBar(ch);
-      
-      // TRIGGER: Falls Progressbar 100% erreicht → Event triggern für EPG-Reload
-      const progress = _lastProgressCache.get(streamId) || 0;
-      if (progress >= 100) {
-        const lastRefresh = _lastEpgRefreshPerChannel.get(streamId) || 0;
-        const now = Date.now();
-        // Nur einmal pro Minute triggern (verhindert hammering)
-        if (now - lastRefresh > 60000) {
-          const chName = ch.name || "Unknown";
-          const showName = (ch.now && ch.now.title) ? ch.now.title : "—";
-          console.log(`[EPG-WATCHDOG] 100% für "${chName}" | "${showName}" → triggere EPG-Reload`);
-          _lastEpgRefreshPerChannel.set(streamId, now);
-          updateChannelEPGAsync(ch);
+    if (!visibleElements.length) return;
+    
+    // In requestAnimationFrame ausführen → kein Layout-Thrashing im JS-Tick
+    requestAnimationFrame(() => {
+      const now = Date.now();
+      for (const el of visibleElements) {
+        const streamId = +el.dataset.streamId;
+        const ch = state.channels.find(c => c.stream_id === streamId);
+        if (!ch || !ch.now) continue;
+        
+        // Aktualisiere Progressbar + % Text
+        updateProgressBar(ch);
+        
+        // TRIGGER: Falls Progressbar 100% erreicht → EPG-Reload (max. 1×/min)
+        const progress = _lastProgressCache.get(streamId) || 0;
+        if (progress >= 100) {
+          const lastRefresh = _lastEpgRefreshPerChannel.get(streamId) || 0;
+          if (now - lastRefresh > 60000) {
+            const chName = ch.name || "Unknown";
+            const showName = ch.now?.title || "—";
+            console.log(`[EPG-WATCHDOG] 100% für "${chName}" | "${showName}" → triggere EPG-Reload`);
+            _lastEpgRefreshPerChannel.set(streamId, now);
+            updateChannelEPGAsync(ch);
+          }
         }
       }
-    }
+    });
   }, 1000); // 1 Sekunde für responsive Progressbar-Updates
 }
 
@@ -3490,13 +3565,25 @@ function stopEPGAutoUpdater() {
  * @param {object} ch - Channel-Objekt
  */
 function updateProgressBar(ch) {
-  if (!ch || !ch.now) return;
+  const wrap = ch?.stream_id != null
+    ? document.querySelector(`.ch-item[data-stream-id="${ch.stream_id}"] .ch-progress-wrap`)
+    : null;
+  
+  if (!ch || !ch.now) {
+    if (wrap) wrap.style.display = "none";
+    return;
+  }
   
   const now = Date.now() / 1000;
   const start = ch.now.start_timestamp || 0;
   const stop = ch.now.stop_timestamp || 0;
   
-  if (start <= 0 || stop <= 0 || stop <= start) return;
+  if (start <= 0 || stop <= 0 || stop <= start) {
+    if (wrap) wrap.style.display = "none";
+    return;
+  }
+  
+  if (wrap) wrap.style.display = "flex";
   
   // Berechne Prozentanteil: (now - start) / (stop - start) * 100
   const progress = Math.max(0, Math.min(100, ((now - start) / (stop - start)) * 100));
@@ -3566,28 +3653,24 @@ async function updateChannelEPGAsync(ch) {
     const entries = await state.client.getEPG(ch.stream_id, 50);
     if (!Array.isArray(entries) || !entries.length) return;
     
+    // oldSubtitle VOR updateChannelNow() sichern – danach wäre er bereits überschrieben
+    const oldSubtitle = ch.now_playing_title ?? null;
+    
     // ch.now berechnen und speichern (der aktuelle EPG-Eintrag mit ▶-Symbol)
     updateChannelNow(ch, entries);
     updateProgressBar(ch);  // Update Progressbar nach EPG-Update
     
-    // Nur aktualisieren wenn sich der Subtitle geändert hat
-    const oldSubtitle = ch.now_playing_title || (ch.epg_channel_id || "Live");
-    const newSubtitle = ch.now_playing_title;
-    if (newSubtitle === oldSubtitle && ch._epgLastFetch) {
-      ch._epgData = entries;
-      ch._epgLastFetch = Date.now();
-      return; // Keine UI-Änderung nötig
-    }
+    const newSubtitle = ch.now_playing_title ?? "";
     
-    // Cache + State aktualisieren
+    // Cache immer aktualisieren
     ch._epgData = entries;
     ch._epgLastFetch = Date.now();
     
-    // NUR das Subtitle-Label aktualisieren (nicht whole DOM)
-    const label = document.querySelector(`.ch-item[data-stream-id="${ch.stream_id}"] .ch-now`);
-    if (label && label.textContent !== newSubtitle) {
-      label.textContent = newSubtitle;
-    }
+    // UI nur aktualisieren wenn sich der Subtitle tatsächlich geändert hat
+    if (newSubtitle === oldSubtitle) return;
+    
+    // Zentrale Pipeline: Cache + DOM + Info-Panel synchron aktualisieren
+    _commitEPGTitle(ch, newSubtitle);
   } catch (err) {
     console.warn("[EPG-UPDATER] Fehler für stream_id", ch.stream_id, err);
   }
@@ -3596,89 +3679,120 @@ async function updateChannelEPGAsync(ch) {
 // ── Virtual Scrolling für große Kanallisten ────────────────────────────────
 // OPTIMIERUNG: Nur sichtbare Items rendern + Lazy-Load beim Scrollen
 let _currentVirtualScroller = null;  // Global reference für Cleanup
+let _activePlayUrl = null;           // URL die mpv gerade tatsächlich abspielt (gesetzt in onPlaying)
 
 class VirtualChannelScroller {
-  constructor(container, channels, renderFunc) {
-    this.container = container;
-    this.channels = channels;
+  /**
+   * Spacer-basierter Virtual Scroller.
+   * Rendert nur sichtbare Items + Buffer — korrekte Scroll-Höhe dank Top/Bottom-Spacern.
+   * Fragment-Batching: ein einziger Reflow pro Scroll-Event.
+   */
+  constructor(container, channels, renderFunc, itemHeight = 64) {
+    this.container  = container;
+    this.channels   = channels;
     this.renderFunc = renderFunc;
-    this.itemHeight = 64;  // Pixel (estimated .ch-item height)
-    this.bufferSize = 5;   // Extra items above/below viewport for smooth scroll
-    this.rendered = new Set();  // Set of rendered indices
-    this.scrollTimer = null;
-    this.scrollHandler = null;  // Store handler for cleanup
-    this.init();
-  }
+    this.itemHeight = itemHeight;
+    this.bufferSize = 5;         // Extra-Items über/unter dem Viewport
+    this.rendered   = new Map(); // idx → DOM-Element
+    this.scrollHandler = null;
+    this.scrollTimer   = null;
+    this._measured     = false;
 
-  init() {
-    // Render initial visible items
-    this.updateVisibleRange();
-    
-    // Scroll event listener mit Debouncing (50ms)
-    // WICHTIG: Store handler reference damit wir ihn später entfernen können
+    this._topSpacer = document.createElement("div");
+    this._botSpacer = document.createElement("div");
+    this._topSpacer.style.cssText = "flex-shrink:0;pointer-events:none";
+    this._botSpacer.style.cssText = "flex-shrink:0;pointer-events:none";
+    container.appendChild(this._topSpacer);
+    container.appendChild(this._botSpacer);
+
+    // Ersten Render nach Layout-Berechnung des Browsers auslösen
+    requestAnimationFrame(() => this._update());
+
     this.scrollHandler = () => {
       if (this.scrollTimer) clearTimeout(this.scrollTimer);
-      this.scrollTimer = setTimeout(() => this.updateVisibleRange(), 50);
+      this.scrollTimer = setTimeout(() => this._update(), 40);
     };
-    this.container.addEventListener("scroll", this.scrollHandler);
+    container.addEventListener("scroll", this.scrollHandler, { passive: true });
+  }
+
+  _update() {
+    const { container, channels, bufferSize } = this;
+    const total = channels.length;
+    if (!total) return;
+
+    // Auto-Measure: echte DOM-Höhe nach erstem Render nutzen
+    if (!this._measured && this.rendered.size > 0) {
+      const h = this.rendered.values().next().value.getBoundingClientRect().height;
+      if (h > 0) { this.itemHeight = h; this._measured = true; }
+    }
+
+    const ih      = this.itemHeight;
+    const scrollTop = container.scrollTop;
+    // Fallback wenn Container noch nicht gemessen (z.B. beim ersten _update() im Konstruktor)
+    const viewH   = container.clientHeight || 600;
+    const start   = Math.max(0, Math.floor(scrollTop / ih) - bufferSize);
+    const end     = Math.min(total, Math.ceil((scrollTop + viewH) / ih) + bufferSize);
+
+    // Spacer-Höhen → korrekter Scroll-Bereich ohne alle Items rendern zu müssen
+    this._topSpacer.style.height = (start * ih) + "px";
+    this._botSpacer.style.height = ((total - end) * ih) + "px";
+
+    // Veraltete Items aus DOM und Map entfernen
+    for (const [idx, el] of this.rendered) {
+      if (idx < start || idx >= end) { el.remove(); this.rendered.delete(idx); }
+    }
+
+    // Fragment: alle sichtbaren Items in korrekter Reihenfolge zusammenstellen
+    const frag = document.createDocumentFragment();
+    for (let i = start; i < end; i++) {
+      if (this.rendered.has(i)) {
+        frag.appendChild(this.rendered.get(i)); // Vorhandenes Element verschieben (kein Re-Render)
+      } else {
+        const el = this.renderFunc(channels[i], i);
+        if (!el) continue;
+        frag.appendChild(el);
+        this.rendered.set(i, el);
+      }
+    }
+    // Ein einziger Reflow: alle sichtbaren Items vor Bottom-Spacer einfügen
+    container.insertBefore(frag, this._botSpacer);
+
+    // EPG-Prefetch für gerade sichtbaren Bereich anstoßen
+    scheduleEPGPrefetch(channels, start, end);
+  }
+
+  /** Scrollt zum Item mit Index idx (funktioniert auch wenn Item nicht im DOM ist) */
+  scrollToIndex(idx, behavior = "smooth") {
+    if (idx < 0 || idx >= this.channels.length) return;
+    const targetTop = idx * this.itemHeight;
+    const viewH = this.container.clientHeight;
+    this.container.scrollTo({ top: Math.max(0, targetTop - viewH / 2), behavior });
+  }
+
+  /** Erzwingt Neu-Render eines einzelnen Items (z.B. nach Active-Wechsel) */
+  refresh(idx) {
+    const old = this.rendered.get(idx);
+    if (!old) return;
+    const el = this.renderFunc(this.channels[idx], idx);
+    if (el) { old.replaceWith(el); this.rendered.set(idx, el); }
+  }
+
+  /** Ersetzt die Datenliste und erzwingt vollständigen Neu-Render (für Suche/Filterung) */
+  setItems(newItems) {
+    this.channels = newItems;
+    this.rendered.clear();
+    this._topSpacer.style.height = "0px";
+    this._botSpacer.style.height = "0px";
+    this.container.scrollTop = 0;
+    this._update();
   }
 
   destroy() {
-    // CLEANUP: Entferne Event-Listener + Timer
-    if (this.scrollHandler) {
-      this.container.removeEventListener("scroll", this.scrollHandler);
-      this.scrollHandler = null;
-    }
-    if (this.scrollTimer) {
-      clearTimeout(this.scrollTimer);
-      this.scrollTimer = null;
-    }
+    if (this.scrollHandler) this.container.removeEventListener("scroll", this.scrollHandler);
+    if (this.scrollTimer)   clearTimeout(this.scrollTimer);
+    this._topSpacer.remove();
+    this._botSpacer.remove();
     this.rendered.clear();
-  }
-
-  updateVisibleRange() {
-    if (this.channels.length === 0) return;
-    
-    const scrollTop = this.container.scrollTop;
-    const containerHeight = this.container.clientHeight;
-    
-    // Calculate visible range
-    const startIdx = Math.max(0, Math.floor(scrollTop / this.itemHeight) - this.bufferSize);
-    const endIdx = Math.min(this.channels.length, Math.ceil((scrollTop + containerHeight) / this.itemHeight) + this.bufferSize);
-    
-    // Render missing items in visible range
-    for (let i = startIdx; i < endIdx; i++) {
-      if (!this.rendered.has(i)) {
-        const el = this.renderFunc(this.channels[i], i);
-        if (el) {
-          // Insert oder append basierend auf Position
-          if (i === 0 || !this.container.children[i]) {
-            this.container.appendChild(el);
-          } else {
-            this.container.insertBefore(el, this.container.children[i]);
-          }
-          this.rendered.add(i);
-        }
-      }
-    }
-    
-    // Optional: Remove out-of-view items nach großem Scroll (Memory cleanup)
-    if (this.rendered.size > endIdx - startIdx + 20) {
-      const keysToDelete = [];
-      this.rendered.forEach(idx => {
-        if (idx < startIdx - 10 || idx > endIdx + 10) {
-          keysToDelete.push(idx);
-        }
-      });
-      keysToDelete.forEach(idx => {
-        const el = this.container.children[idx];
-        if (el) el.remove();
-        this.rendered.delete(idx);
-      });
-    }
-    
-    // Prefetch EPG für nächste 2 Seiten (Cache-Miss Minimierung)
-    scheduleEPGPrefetch(this.channels);
   }
 }
 
@@ -3694,6 +3808,10 @@ async function renderChannels(channels, cached = false) {
     _currentVirtualScroller.destroy();
     _currentVirtualScroller = null;
   }
+
+  // Delegat-Listener entfernen (bleiben sonst am Container hängen, da innerHTML sie nicht entfernt)
+  cl.removeEventListener("click", _vodClickDelegate);
+  cl.removeEventListener("click", _seriesClickDelegate);
 
   // WICHTIG: Container KOMPLETT leeren (innerHTML entfernt automatisch alle Event-Listener)
   // Nicht ineffizient mit while-Schleife + cloneNode arbeiten!
@@ -3715,7 +3833,7 @@ async function renderChannels(channels, cached = false) {
       el.innerHTML = `
         <span class="ch-num">${isPlaying ? "▶" : ch.num}</span>
         ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
-        <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now"></div><div style="display:flex;gap:6px;align-items:center"><div class="ch-progress-bar"><div class="ch-progress-fill" style="width:0%"></div></div><span class="ch-progress-percent">0%</span></div></div>
+        <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now"></div><div class="ch-progress-wrap" style="display:none;gap:6px;align-items:center"><div class="ch-progress-bar"><div class="ch-progress-fill" style="width:0%"></div></div><span class="ch-progress-percent">0%</span></div></div>
         <div class="live-dot"></div>
       `;
       el.addEventListener("click", () => selectChannel(state.filtered[+el.dataset.idx], { scroll: false }));
@@ -3725,12 +3843,14 @@ async function renderChannels(channels, cached = false) {
     // Use Virtual Scroller (nur sichtbare Items + Buffer)
     _currentVirtualScroller = new VirtualChannelScroller(cl, channels, renderItem);
     
-    // After virtual list init: async load subtitles
+    // After virtual list init: async load subtitles + scroll to active item
     requestAnimationFrame(() => {
       if (_epgStoreReady) {
         refreshAllChannelSubtitlesChunked(channels);
       }
-      maybePlaySelectedItem();
+      // Zum aktiven Kanal scrollen (macht ▶ sichtbar) und dann Resume-Play auslösen
+
+      scrollAllActive();
     });
   } else {
     // Für kleine Listen (< 100): Normales Chunked Rendering
@@ -3741,7 +3861,7 @@ async function renderChannels(channels, cached = false) {
       return `<div class="ch-item has-num${isPlaying ? " active" : ""}" data-idx="${i}" data-stream-id="${ch.stream_id}">
         <span class="ch-num">${isPlaying ? "▶" : ch.num}</span>
         ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
-        <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now"></div><div style="display:flex;gap:6px;align-items:center"><div class="ch-progress-bar"><div class="ch-progress-fill" style="width:0%"></div></div><span class="ch-progress-percent">0%</span></div></div>
+        <div class="ch-info"><div class="ch-name">${ch.name}</div><div class="ch-now"></div><div class="ch-progress-wrap" style="display:none;gap:6px;align-items:center"><div class="ch-progress-bar"><div class="ch-progress-fill" style="width:0%"></div></div><span class="ch-progress-percent">0%</span></div></div>
         <div class="live-dot"></div>
       </div>`;
     }, 200, cached);
@@ -3765,38 +3885,61 @@ async function selectChannel(ch, opts = {}) {
   renderVODInfoPanel(null);
   state.selSeriesId = null;
   state.selEpisodeId = null;
+  const prevSelCh = state.selCh; // vorherige Auswahl für gezieltes Refresh merken
   state.selCh = ch.stream_id;
   state.selChPerMode[state.mode] = ch.stream_id;
   state.currentEpgChannelId = ch.epg_channel_id || ch.name || null;
   debouncedSaveSession();
   $("overlay-title").textContent = ch.name; $("overlay-sub").textContent = "Startet…";
   
-  // OPTIMIERUNG: Nur EINE querySelectorAll statt 3x
   const chList = $("ch-list");
-  const chItems = chList.querySelectorAll(".ch-item");
-  
-  // Entferne active von allen in einem Durchlauf
-  chItems.forEach(el => el.classList.remove("active"));
-  
-  // Finde und aktiviere das neue aktive Element
-  const idx = state.filtered.findIndex(c => c.stream_id === ch.stream_id);
-  const activeEl = chItems[idx];
-  
-  if (activeEl) {
-    activeEl.classList.add("active");
-    // Auto-Scroll: Scroll aktives Element mittig in den Viewport (wenn enabled und nicht via Klick)
-    if (state.autoScroll && opts.scroll !== false) {
-      activeEl.scrollIntoView({ block: "center", behavior: "smooth" });
+  let activeEl = null;
+
+  if (_currentVirtualScroller) {
+    // VirtualScroller: refresh() tauscht nur das betroffene DOM-Element aus
+    // → renderItem() prüft state.selCh → setzt active-Klasse korrekt
+    if (prevSelCh !== ch.stream_id) {
+      const prevIdx = state.filtered.findIndex(c => c.stream_id === prevSelCh);
+      if (prevIdx >= 0) _currentVirtualScroller.refresh(prevIdx);
     }
+    const newIdx = state.filtered.findIndex(c => c.stream_id === ch.stream_id);
+    if (newIdx >= 0) {
+      _currentVirtualScroller.refresh(newIdx);
+      activeEl = chList.querySelector(`.ch-item[data-stream-id="${ch.stream_id}"]`);
+      // FALLBACK: refresh() hat nichts getan (rendered-Map leer/veraltet) → direkte DOM-Klasse
+      if (activeEl && !activeEl.classList.contains("active")) {
+        chList.querySelectorAll(".ch-item.active").forEach(el => el.classList.remove("active"));
+        activeEl.classList.add("active");
+      }
+      // Auto-Scroll nur wenn aktiviert und nicht via direkten Klick ausgelöst
+      if (state.autoScroll && opts.scroll !== false) {
+        _currentVirtualScroller.scrollToIndex(newIdx, "smooth");
+      }
+    }
+  } else {
+    // Kleine Liste (< 100 Items): klassische DOM-Manipulation
+    chList.querySelectorAll(".ch-item.active").forEach(el => el.classList.remove("active"));
+    activeEl = chList.querySelector(`.ch-item[data-stream-id="${ch.stream_id}"]`);
+    if (activeEl) {
+      activeEl.classList.add("active");
+      if (state.autoScroll && opts.scroll !== false) {
+        activeEl.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    }
+  }
+
+  if (activeEl) {
     
-    // EPG-Titel sofort in Label schreiben falls Store bereits bereit
+    // EPG-Titel sofort via Pipeline schreiben (nutzt Cache, kein doppelter EPG-Lookup)
     if (_epgStoreReady) {
       try {
-        const subtitle = await getChannelSubtitle(ch);
-        const label = activeEl.querySelector(".ch-now");
-        if (label) label.textContent = subtitle;
+        let title = getChannelSubtitleFromCache(ch.stream_id);
+        if (!title) {
+          title = await getChannelSubtitle(ch); // Cache-Miss: EPG-Store abfragen
+        }
+        _commitEPGTitle(ch, title || "");
       } catch (err) {
-        epgLog("[SELECT] getChannelSubtitle failed: " + (err?.message || err));
+        epgLog("[SELECT] _commitEPGTitle failed: " + (err?.message || err));
       }
     }
   }
@@ -3833,8 +3976,7 @@ document.addEventListener("contextmenu", (e) => {
     
     // Nach Toggle: Sofort zum aktiven Element scrollen (wenn Auto-Scroll aktiviert)
     if (state.autoScroll) {
-      scrollToActiveChannel();
-      scrollToActiveCategory();
+      scrollAllActive();
     }
     
     // Erlauben: Standard Browser-Kontextmenü wird auch angezeigt
@@ -3917,61 +4059,122 @@ class XtreamInfoStore {
 
 const _xtreamInfoStore = new XtreamInfoStore(500);
 
-// ── EPG Cache-Miss Minimierung: 2-Seiten-Prefetch für >500 Items ──────────────
+// ── VOD / Serien Persistent Meta-Store (localStorage, TTL 24h) ───────────────
+const _VOD_STORE_TTL   = 24 * 60 * 60 * 1000;  // 24 Stunden
+const _SERIES_STORE_TTL = 24 * 60 * 60 * 1000;
+let _vodMetaStore    = new Map();  // stream_id  → { info, timestamp }
+let _seriesMetaStore = new Map();  // series_id  → { info, timestamp }
+let _persistDebounce = null;
 
-let _epgPrefetchScheduled = false;
+function _vodStoreKey()    { return `xs_vod_meta_${state.profile?.id || "default"}`; }
+function _seriesStoreKey() { return `xs_series_meta_${state.profile?.id || "default"}`; }
 
-/**
- * Prefetch EPG-Einträge für Kanäle außerhalb des aktuellen Viewports
- * Für >500 Items: x2 Bereich um 2-seitenweise Scrolls abzudecken
- */
-function scheduleEPGPrefetch(channels) {
-  if (_epgPrefetchScheduled || !_epgStoreReady) return;
-  if (!channels || channels.length < 500) return;  // Nur für große Listen
-  
-  _epgPrefetchScheduled = true;
-  
-  // Scheduling mit requestIdleCallback für async Prefetch
-  if ("requestIdleCallback" in window) {
-    requestIdleCallback(() => {
-      _prefetchEPGForNextPages(channels);
-      _epgPrefetchScheduled = false;
-    }, { timeout: 2000 });
-  } else {
-    // Fallback: setTimeout
-    setTimeout(() => {
-      _prefetchEPGForNextPages(channels);
-      _epgPrefetchScheduled = false;
-    }, 500);
-  }
+function _loadMetaStores() {
+  try {
+    const vRaw = localStorage.getItem(_vodStoreKey());
+    if (vRaw) _vodMetaStore = new Map(JSON.parse(vRaw));
+  } catch { _vodMetaStore = new Map(); }
+  try {
+    const sRaw = localStorage.getItem(_seriesStoreKey());
+    if (sRaw) _seriesMetaStore = new Map(JSON.parse(sRaw));
+  } catch { _seriesMetaStore = new Map(); }
 }
 
-function _prefetchEPGForNextPages(channels) {
-  const cl = $("ch-list");
-  const scrollTop = cl.scrollTop;
-  const viewportHeight = cl.clientHeight;
-  const itemHeight = 64;  // Geschätzte Höhe
-  
-  // Berechne aktuell sichtbare Indices (+ 2x Buffer für x2-Bereich)
-  const startIdx = Math.max(0, Math.floor(scrollTop / itemHeight) - itemHeight);
-  const endIdx = Math.min(channels.length, Math.ceil((scrollTop + viewportHeight) / itemHeight) + itemHeight);
-  
-  // Prefetch EPG für Kanäle in diesem Bereich
-  for (let i = startIdx; i < endIdx; i++) {
-    const ch = channels[i];
-    if (!ch || !ch.epg_channel_id) continue;
-    
-    // Prüfe ob EPG bereits im Store
-    const entries = getEPGForChannel(ch.epg_channel_id);
-    if (!entries || entries.length === 0) {
-      // Trigger EPG-Abruf im Hintergrund (ohne UI-Blockierung)
-      if (state.client && typeof state.client.getEPG === "function") {
-        state.client.getEPG(ch.stream_id, 50).catch(() => {});
+function _persistMetaStores() {
+  if (_persistDebounce) clearTimeout(_persistDebounce);
+  _persistDebounce = setTimeout(() => {
+    _persistDebounce = null;
+    try {
+      // Veraltete Einträge vor dem Schreiben bereinigen
+      const now = Date.now();
+      for (const [k, v] of _vodMetaStore)    if (now - v.timestamp > _VOD_STORE_TTL)    _vodMetaStore.delete(k);
+      for (const [k, v] of _seriesMetaStore) if (now - v.timestamp > _SERIES_STORE_TTL) _seriesMetaStore.delete(k);
+      localStorage.setItem(_vodStoreKey(),    JSON.stringify([..._vodMetaStore]));
+      localStorage.setItem(_seriesStoreKey(), JSON.stringify([..._seriesMetaStore]));
+    } catch (e) {
+      // QuotaExceededError: älteste Hälfte löschen und erneut versuchen
+      if (e.name === "QuotaExceededError") {
+        const vodArr = [..._vodMetaStore].sort((a,b) => a[1].timestamp - b[1].timestamp);
+        vodArr.slice(0, Math.floor(vodArr.length / 2)).forEach(([k]) => _vodMetaStore.delete(k));
+        try { localStorage.setItem(_vodStoreKey(), JSON.stringify([..._vodMetaStore])); } catch {}
       }
     }
+  }, 500);
+}
+
+async function _getVodInfoCached(streamId) {
+  const cached = _vodMetaStore.get(streamId);
+  if (cached && (Date.now() - cached.timestamp) < _VOD_STORE_TTL) return cached.info;
+  // Cache-Miss: API abrufen
+  const info = await state.client.getVODInfo(streamId);
+  _vodMetaStore.set(streamId, { info, timestamp: Date.now() });
+  _persistMetaStores();
+  return info;
+}
+
+async function _getSeriesInfoCached(seriesId) {
+  const cached = _seriesMetaStore.get(seriesId);
+  if (cached && (Date.now() - cached.timestamp) < _SERIES_STORE_TTL) return cached.info;
+  const info = await state.client.getSeriesInfo(seriesId);
+  _seriesMetaStore.set(seriesId, { info, timestamp: Date.now() });
+  _persistMetaStores();
+  return info;
+}
+
+/**
+ * Plant EPG-Subtitle-Prefetch für den sichtbaren Bereich + Buffer.
+ * Wird vom VirtualChannelScroller nach jedem _update() aufgerufen.
+ * Nutzt ausschließlich den lokalen epgStore (kein API-Call wenn Store vorhanden).
+ *
+ * @param {Array}  channels  – Aktuelle Kanalliste
+ * @param {number} start     – Erster sichtbarer Index (optional, aus Scroller)
+ * @param {number} end       – Letzter sichtbarer Index (optional, aus Scroller)
+ */
+function scheduleEPGPrefetch(channels, start = -1, end = -1) {
+  if (_epgPrefetchScheduled || !_epgStoreReady || !channels?.length) return;
+  _epgPrefetchScheduled = true;
+  const cb = () => {
+    _prefetchEPGForRange(channels, start, end);
+    _epgPrefetchScheduled = false;
+  };
+  if ("requestIdleCallback" in window) requestIdleCallback(cb, { timeout: 1000 });
+  else setTimeout(cb, 200);
+}
+
+/**
+ * Befüllt den Subtitle-Cache für alle Kanäle im angegebenen Bereich aus epgStore.
+ * Kein API-Call wenn epgStore bereits Einträge hat.
+ * Schreibt via _commitEPGTitle (Cache + DOM + Info-Panel synchron).
+ */
+function _prefetchEPGForRange(channels, start, end) {
+  const now = Date.now() / 1000;
+  const ih  = (_currentVirtualScroller?.itemHeight) || 64;
+  const cl  = $("ch-list");
+  // Berechne Bereich aus Scroll-Position wenn kein Bereich übergeben
+  if (start < 0 || end < 0) {
+    const viewH = cl.clientHeight;
+    start = Math.max(0, Math.floor(cl.scrollTop / ih) - 10);
+    end   = Math.min(channels.length, Math.ceil((cl.scrollTop + viewH) / ih) + 10);
   }
-  
-  epgLog("[EPG-PREFETCH] Bereich " + startIdx + "-" + endIdx + " von " + channels.length);
+  let processed = 0;
+  for (let i = start; i < end; i++) {
+    const ch = channels[i];
+    if (!ch || !ch.epg_channel_id) continue;
+    // Bereits im Cache → überspringen
+    if (getChannelSubtitleFromCache(ch.stream_id) !== null) continue;
+    // EPG aus lokalem Store ermitteln
+    const entries = getEPGForChannel(ch.epg_channel_id);
+    if (entries.length) {
+      const active = entries.find(e => now >= e.start_timestamp && now < e.stop_timestamp);
+      ch.now = active || null;
+      updateProgressBar(ch);
+      const title = active?.title ? decodeEPGTitle(active.title) : (ch.name || "");
+      _commitEPGTitle(ch, title);
+      processed++;
+    }
+    // Kein API-Call — epgStore wird einmalig in initEPGStore() befüllt
+  }
+  if (processed > 0) epgLog(`[EPG-PREFETCH] ${processed} Titles gecacht (Bereich ${start}-${end})`);
 }
 
 // ── EPG ───────────────────────────────────────────────────────────────────────
@@ -3985,43 +4188,62 @@ let _epgTimer = null;     // Periodischer Timer für aktive-Zeile-Update
 
 // ── Channel-Subtitle Cache (LRU mit Max 100 entries) ────────────────────────
 class LRUSubtitleCache {
-  constructor(maxSize = 100) {
+  constructor(maxSize = 500, ttlMs = 300_000) {
     this.maxSize = maxSize;
-    this.cache = new Map();
+    this.ttlMs   = ttlMs;   // Standard: 5 Minuten
+    this.cache   = new Map();
   }
-  
+
   get(streamId) {
     if (!this.cache.has(streamId)) return null;
     const entry = this.cache.get(streamId);
-    // Cache-Validität: 60 Sekunden
-    if (Date.now() - entry.timestamp < 60000) {
-      // Move to end (most recently used)
+    if (Date.now() - entry.timestamp < this.ttlMs) {
       this.cache.delete(streamId);
-      this.cache.set(streamId, entry);
+      this.cache.set(streamId, entry); // Move-to-end (LRU)
       return entry.title;
-    } else {
-      // Cache expired
-      this.cache.delete(streamId);
-      return null;
     }
+    this.cache.delete(streamId);
+    return null;
   }
-  
+
   set(streamId, title) {
-    // Entferne old entry falls vorhanden
-    if (this.cache.has(streamId)) {
-      this.cache.delete(streamId);
-    }
-    // Wenn voll: ältesten Eintrag löschen (Map FIFO order)
-    if (this.cache.size >= this.maxSize) {
-      const firstKey = this.cache.keys().next().value;
-      this.cache.delete(firstKey);
-    }
-    // Neuer Eintrag ans Ende
+    if (this.cache.has(streamId)) this.cache.delete(streamId);
+    if (this.cache.size >= this.maxSize) this.cache.delete(this.cache.keys().next().value);
     this.cache.set(streamId, { title, timestamp: Date.now() });
   }
+
+  invalidate(streamId) { this.cache.delete(streamId); }
+  clear()              { this.cache.clear(); }
 }
 
-const _channelSubtitleStore = new LRUSubtitleCache(100);  // Max 100 entries
+const _channelSubtitleStore = new LRUSubtitleCache(500, 300_000); // 500 Einträge, 5 Min TTL
+
+/**
+ * Zentrale EPG-Titel-Pipeline: schreibt Subtitle-Cache, Channel-Objekt,
+ * DOM-Label (falls gerendert) und — wenn Kanal aktiv — live das Info-Panel.
+ * Alle Schreib-Pfade laufen über diese eine Funktion.
+ *
+ * @param {object} ch    – Channel-Objekt aus state.channels
+ * @param {string} title – Dekodierter EPG-Titel (leer = kein Programm)
+ */
+function _commitEPGTitle(ch, title) {
+  if (!ch) return;
+  // 1. Cache
+  _channelSubtitleStore.set(ch.stream_id, title);
+  // 2. Channel-Objekt
+  ch.now_playing_title = title;
+  // 3. DOM-Label (nur wenn Element im virtuellen Viewport gerendert)
+  const el = document.querySelector(`#ch-list .ch-item[data-stream-id="${ch.stream_id}"]`);
+  if (el) {
+    const label = el.querySelector(".ch-now");
+    if (label && label.textContent !== title) label.textContent = title;
+  }
+  // 4. Live-Update des aktiven Kanals: overlay-sub + ggf. EPG-Panel-Titel
+  if (ch.stream_id === state.selCh) {
+    const sub = $("overlay-sub");
+    if (sub && sub.textContent !== title && title) sub.textContent = title;
+  }
+}
 
 function parseXMLTVTime(s) {
   if (!s) return 0;
@@ -4497,38 +4719,22 @@ function refreshAllChannelSubtitlesChunked(channels = null) {
       let displayTitle = getChannelSubtitleFromCache(ch.stream_id);
       
       if (displayTitle) {
-        // Cache gefunden - sofort anzeigen
-        if (label.textContent !== displayTitle) {
+        // Cache-Hit: nur DOM syncen (Cache + ch-Objekt bereits aktuell)
+        if (label && label.textContent !== displayTitle) {
           label.textContent = displayTitle;
-          ch.now_playing_title = displayTitle;
           itemsInChunk++;
         }
       } else {
-        // 2. Cache nicht vorhanden - von EPG laden
+        // 2. Cache-Miss → aus EPG-Store berechnen
         cacheMissCount++;
         const entries = getEPGForChannel(ch.epg_channel_id);
-        
-        // Berechne und speichere ch.now (aktueller EPG-Eintrag mit ▶-Symbol)
         const active = entries.find(e => now >= e.start_timestamp && now < e.stop_timestamp);
         ch.now = active || null;
-        updateProgressBar(ch);  // Update Progressbar
-
-        let newTitle = "";
-        if (active && active.title) {
-          // ✓ Nutze einheitliche Dekodier-Funktion (Base64 + HTML-Entities)
-          newTitle = decodeEPGTitle(active.title);
-        }
-        // Wenn kein aktiver EPG-Eintrag: leerer String (keine Fallbacks)
-
-        // In Cache speichern
-        setChannelSubtitleToCache(ch.stream_id, newTitle);
-
-        // ECHTZEIT-UPDATE: Sofort rendern nach jedem Item
-        if (label.textContent !== newTitle) {
-          label.textContent = newTitle;
-          ch.now_playing_title = newTitle;
-          itemsInChunk++;
-        }
+        updateProgressBar(ch);
+        const newTitle = active?.title ? decodeEPGTitle(active.title) : (ch.name || "");
+        // Zentrale Pipeline: Cache + DOM + Info-Panel in einem Aufruf
+        _commitEPGTitle(ch, newTitle);
+        itemsInChunk++;
       }
     }
 
@@ -4748,6 +4954,13 @@ async function loadEPG(streamId) {
   }
 }
 
+/**
+ * Zeigt Film-/Serienbeschreibung im EPG-Panel (panel-now-next) statt Live-EPG.
+ * Wird bei VOD- und Series-Auswahl aufgerufen.
+ * @param {string} title   - Titel des Films / der Serie / Episode
+ * @param {string} desc    - Beschreibungstext (Plot)
+ * @param {string} [meta]  - Optionales Metadaten-HTML (Jahr, Genre, Rating…)
+ */
 function renderEPGEntries(container) {
   const now = Date.now() / 1000;
   let activeFound = false;
@@ -4932,6 +5145,7 @@ function resetStreamInfoFields() {
   $("inf-profile").textContent = "–";
   $("inf-mpv").textContent = "–";
   $("inf-fmt").textContent = "–";
+  $("inf-status").textContent = "–";
 }
 
 function normalizeVodInfoResponse(vodInfo) {
@@ -5117,82 +5331,87 @@ function findFirstEpisodeInSeries(seriesInfo) {
 }
 
 function renderVODList(items, cached = false) {
-  const cl=$("ch-list");
-  if(!items.length){cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Filme</div>';return;}
-  
-  // CLEANUP: Alte VirtualChannelScroller aufräumen (falls aktiv)
-  if (_currentVirtualScroller) {
-    _currentVirtualScroller.destroy();
-    _currentVirtualScroller = null;
-  }
-  
-  // Clear container + scroll position
+  const cl = $("ch-list");
+  if (!items.length) { cl.innerHTML = '<div class="cat-item" style="color:var(--text2);padding:12px">Keine Filme</div>'; return; }
+  if (_currentVirtualScroller) { _currentVirtualScroller.destroy(); _currentVirtualScroller = null; }
   cl.innerHTML = '';
   cl.scrollTop = 0;
-  
-  renderChunked(cl, items, (v, i) => {
-    const hue=(v.stream_id*83)%360;
-    const coverUrl = v.stream_icon || v.cover || "";
+
+  const renderItem = (v, i) => {
+    const hue = (v.stream_id * 83) % 360;
     const activeClass = state.selCh === v.stream_id ? " active" : "";
     const ratingLabel = getVodRatingLabel(v);
-    return `<div class="ch-item vod-item${activeClass}" data-idx="${i}">
+    const el = document.createElement("div");
+    el.className = `ch-item vod-item${activeClass}`;
+    el.dataset.idx = i;
+    el.dataset.streamId = v.stream_id;
+    el.innerHTML = `
       <div class="vod-cover-wrapper">
-        ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, v.name.slice(0,3).toUpperCase(), "vod-icon")}
-        <div class="vod-play-button" data-play-idx="${i}" title="Stream starten">
+        ${imgTag(v.stream_icon || v.cover || "", "ch-icon-img vod-icon-img", hue, v.name.slice(0,3).toUpperCase(), "vod-icon")}
+        <div class="vod-play-button" title="Stream starten">
           <svg viewBox="0 0 24 24" width="48" height="48"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
         </div>
       </div>
-      <div class="ch-info"><div class="ch-name">${v.name}</div><div class="ch-now">${v.container_extension?.toUpperCase()||"VOD"} · ${ratingLabel}</div></div>
-    </div>`;
-  }, 200, cached).then(() => {
-    // OPTIMIERUNG: Cache querySelectorAll Resultat
-    const chItems = cl.querySelectorAll(".ch-item");
-    
-    chItems.forEach(el=>{
-      el.addEventListener("click",async(e)=>{
-        if (e.target.closest(".vod-play-button")) return;
-        const v=state.filtered[+el.dataset.idx];
-        // Verwende gecachte chItems statt neuer querySelectorAll
-        chItems.forEach(x=>x.classList.remove("active"));
-        // NICHT als aktiv markieren beim Cover-Klick (nur Info zeigen)
-        // el.classList.add("active");  <- ENTFERNT
-        state.selCh = null;  // Nicht speichern - nur Info anzeigen
-        saveSession();
-        $("overlay-title").textContent=v.name;
-        epgLog("[SELECT] vod: " + v.name);
-        showRenderOverlay("Laden…");
-        renderVODInfoPanel(null);
-        try {
-          const vodInfo = await state.client.getVODInfo(v.stream_id);
-          console.log("[VOD] get_vod_info response:", vodInfo);
-          renderVODInfoPanel(vodInfo);
-        } catch (err) {
-          console.warn("[VOD] get_vod_info failed", err);
-          renderVODInfoPanel(null);
-        }
-        hideRenderOverlay();
-      });
-      const playBtn = el.querySelector(".vod-play-button");
-      if (playBtn) {
-        playBtn.addEventListener("click", (e)=>{
-          e.stopPropagation();
-          const v=state.filtered[+el.dataset.idx];
-          // Verwende gecachte chItems statt neuer querySelectorAll
-          chItems.forEach(x=>x.classList.remove("active"));
-          el.classList.add("active");
-          state.selCh = v.stream_id;
-          state.selChPerMode[state.mode] = v.stream_id;
-          saveSession();
-          const url=state.client.vodUrl(v.stream_id,v.container_extension||"mp4");
-          state.lastPlayInfo = { url, title: v.name };
-          $("overlay-title").textContent=v.name;
-          epgLog("[PLAY] vod: " + v.name);
-          queuePlay(url, v.name);
-        });
-      }
+      <div class="ch-info"><div class="ch-name">${v.name}</div><div class="ch-now">${v.container_extension?.toUpperCase() || "VOD"} · ${ratingLabel}</div></div>`;
+    return el;
+  };
+
+  if (items.length > 100) {
+    _currentVirtualScroller = new VirtualChannelScroller(cl, items, renderItem, 80);
+    // Event-Delegation: ein Handler für alle Klicks (auch nicht-gerenderte Items)
+    cl.addEventListener("click", _vodClickDelegate, { capture: false });
+    requestAnimationFrame(() => { scrollAllActive(); maybePlaySelectedItem(); });
+  } else {
+    renderChunked(cl, items, (v, i) => renderItem(v, i).outerHTML, 100, cached).then(() => {
+      cl.querySelectorAll(".ch-item").forEach(el => el.addEventListener("click", _vodClickHandler));
+      maybePlaySelectedItem();
     });
-    maybePlaySelectedItem();
-  });
+  }
+}
+
+function _vodClickHandler(e) {
+  const el = e.currentTarget;
+  _handleVodClick(el, e);
+}
+function _vodClickDelegate(e) {
+  const el = e.target.closest(".ch-item");
+  if (!el) return;
+  _handleVodClick(el, e);
+}
+async function _handleVodClick(el, e) {
+  const i = +el.dataset.idx;
+  const v = state.filtered[i];
+  if (!v) return;
+  if (e.target.closest(".vod-play-button")) {
+    // Play-Klick
+    $("ch-list").querySelectorAll(".ch-item").forEach(x => x.classList.remove("active"));
+    el.classList.add("active");
+    state.selCh = v.stream_id;
+    state.selChPerMode[state.mode] = v.stream_id;
+    saveSession();
+    const url = state.client.vodUrl(v.stream_id, v.container_extension || "mp4");
+    state.lastPlayInfo = { url, title: v.name };
+    $("overlay-title").textContent = v.name;
+    epgLog("[PLAY] vod: " + v.name);
+    queuePlay(url, v.name);
+  } else {
+    // Cover-Klick: nur Info anzeigen
+    $("ch-list").querySelectorAll(".ch-item").forEach(x => x.classList.remove("active"));
+    state.selCh = null;
+    saveSession();
+    $("overlay-title").textContent = v.name;
+    epgLog("[SELECT] vod: " + v.name);
+    showRenderOverlay("Laden…");
+    renderVODInfoPanel(null);
+    try {
+      const vodInfo = await _getVodInfoCached(v.stream_id);
+      renderVODInfoPanel(vodInfo);
+    } catch (err) {
+      console.warn("[VOD] get_vod_info failed", err);
+      renderVODInfoPanel(null);
+    }
+    hideRenderOverlay();
+  }
 }
 
 // ── Serien ────────────────────────────────────────────────────────────────────
@@ -5228,83 +5447,76 @@ async function loadSeries() {
 }
 
 function renderSeriesList(items, cached = false) {
-  const cl=$("ch-list");
-  if(!items.length){cl.innerHTML='<div class="cat-item" style="color:var(--text2);padding:12px">Keine Serien</div>';return;}
-  
-  // CLEANUP: Alte VirtualChannelScroller aufräumen (falls aktiv)
-  if (_currentVirtualScroller) {
-    _currentVirtualScroller.destroy();
-    _currentVirtualScroller = null;
-  }
-  
-  // Clear container + scroll position
+  const cl = $("ch-list");
+  if (!items.length) { cl.innerHTML = '<div class="cat-item" style="color:var(--text2);padding:12px">Keine Serien</div>'; return; }
+  if (_currentVirtualScroller) { _currentVirtualScroller.destroy(); _currentVirtualScroller = null; }
   cl.innerHTML = '';
   cl.scrollTop = 0;
-  
-  renderChunked(cl, items, (s, i) => {
-    const hue=(s.series_id*61)%360;
-    const coverUrl = s.cover || s.stream_icon || "";
+
+  const renderItem = (s, i) => {
+    const hue = (s.series_id * 61) % 360;
     const isPlaying = state.selEpisodeId && String(state.selSeriesId) === String(s.series_id);
-    const activeClass = isPlaying ? " active" : "";
-    return `<div class="ch-item vod-item${activeClass}" data-idx="${i}" data-type="series">
+    const el = document.createElement("div");
+    el.className = `ch-item vod-item${isPlaying ? " active" : ""}`;
+    el.dataset.idx = i;
+    el.dataset.seriesId = s.series_id;
+    el.dataset.type = "series";
+    el.innerHTML = `
       <div class="vod-cover-wrapper">
-        ${imgTag(coverUrl, "ch-icon-img vod-icon-img", hue, s.name.slice(0,3).toUpperCase(), "vod-icon")}
-        <div class="vod-play-button" data-play-idx="${i}" title="Episoden laden">
+        ${imgTag(s.cover || s.stream_icon || "", "ch-icon-img vod-icon-img", hue, s.name.slice(0,3).toUpperCase(), "vod-icon")}
+        <div class="vod-play-button" title="Episoden laden">
           <svg viewBox="0 0 24 24" width="48" height="48"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
         </div>
       </div>
-      <div class="ch-info"><div class="ch-name">${s.name}</div><div class="ch-now">${s.genre||"Serie"} · ${s.rating||"–"} ★</div></div>
-      <span style="color:var(--text2);font-size:11px;padding-right:4px">${isPlaying ? "▶" : ""}</span>
-    </div>`;
-  }, 200, cached).then(() => {
-    // OPTIMIERUNG: Cache querySelectorAll Resultat
-    const seriesItems = cl.querySelectorAll(".ch-item[data-type='series']");
-    
-    seriesItems.forEach(el=>{
-      el.addEventListener("click",async(e)=>{
-        if (e.target.closest(".vod-play-button")) return;
-        const s = state.filtered[+el.dataset.idx];
-        // Verwende gecachte seriesItems statt neuer querySelectorAll
-        seriesItems.forEach(x=>x.classList.remove("active"));
-        // NICHT als aktiv markieren beim Cover-Klick (nur Info zeigen)
-        // el.classList.add("active");  <- ENTFERNT
-        state.selSeriesId = String(s.series_id);
-        // Setze selEpisodeId auf null - Cover-Klick zeigt nur Info, startet keinen Stream
-        state.selEpisodeId = null;
-        saveSession();
-        $("overlay-title").textContent = s.name;
-        epgLog("[SELECT] series: " + s.name);
-        showRenderOverlay("Laden…");
-        await loadSeriesInfo(s);
-        hideRenderOverlay();
-      });
-      const playBtn = el.querySelector(".vod-play-button");
-      if (playBtn) {
-        playBtn.addEventListener("click", (e)=>{
-          e.stopPropagation();
-          const s = state.filtered[+el.dataset.idx];
-          // Verwende gecachte seriesItems statt neuer querySelectorAll
-          seriesItems.forEach(x=>x.classList.remove("active"));
-          el.classList.add("active");
-          epgLog("[PLAY] series: " + s.name);
-          openSeries(s);
-        });
-      }
+      <div class="ch-info"><div class="ch-name">${s.name}</div><div class="ch-now">${s.genre || "Serie"} · ${s.rating || "–"} ★</div></div>
+      <span style="color:var(--text2);font-size:11px;padding-right:4px">${isPlaying ? "▶" : ""}</span>`;
+    return el;
+  };
+
+  if (items.length > 100) {
+    _currentVirtualScroller = new VirtualChannelScroller(cl, items, renderItem, 80);
+    cl.addEventListener("click", _seriesClickDelegate, { capture: false });
+    requestAnimationFrame(() => { scrollAllActive(); maybeOpenActiveSeries(); });
+  } else {
+    renderChunked(cl, items, (s, i) => renderItem(s, i).outerHTML, 100, cached).then(() => {
+      cl.querySelectorAll(".ch-item[data-type='series']").forEach(el => el.addEventListener("click", _seriesClickHandler));
+      scrollAllActive();
     });
-    scrollToActiveSeriesSeason();
-  });
+  }
+}
+
+function _seriesClickHandler(e) { _handleSeriesClick(e.currentTarget, e); }
+function _seriesClickDelegate(e) {
+  const el = e.target.closest(".ch-item[data-type='series']");
+  if (!el) return;
+  _handleSeriesClick(el, e);
+}
+async function _handleSeriesClick(el, e) {
+  const s = state.filtered[+el.dataset.idx];
+  if (!s) return;
+  if (e.target.closest(".vod-play-button")) {
+    $("ch-list").querySelectorAll(".ch-item").forEach(x => x.classList.remove("active"));
+    el.classList.add("active");
+    epgLog("[PLAY] series: " + s.name);
+    openSeries(s);
+  } else {
+    $("ch-list").querySelectorAll(".ch-item").forEach(x => x.classList.remove("active"));
+    state.selSeriesId = String(s.series_id);
+    state.selEpisodeId = null;
+    saveSession();
+    $("overlay-title").textContent = s.name;
+    epgLog("[SELECT] series: " + s.name);
+    showRenderOverlay("Laden…");
+    await loadSeriesInfo(s);
+    hideRenderOverlay();
+  }
 }
 
 async function loadSeriesInfo(series) {
-  // NUR Serie-Metadaten + StreamInfo laden (SCHNELL für Cover-Klick)
   try {
-    const info = await state.client.getSeriesInfo(series.series_id);
+    const info = await _getSeriesInfoCached(series.series_id);
     state.currentSeriesInfo = info;
-    if (!info) {
-      epgLog("[SERIES] Ungültige Serien-Daten");
-      return;
-    }
-    // Aktualisiere Stream-Info oben rechts (schnelle Anzeige)
+    if (!info) { epgLog("[SERIES] Ungültige Serien-Daten"); return; }
     renderStreamInfoPanel(info);
   } catch(err) {
     console.error("[SERIES ERROR]", err);
@@ -5408,7 +5620,7 @@ async function openSeries(series, preserveEpisodeId = false) {
       }
     });
     
-    scrollToActiveSeriesSeason();
+    scrollAllActive();
   } catch(err) {
     console.error("[SERIES ERROR]", err);
     cl.innerHTML=`<div class="cat-item" style="color:var(--red);padding:12px">Fehler: ${err.message}</div>`;
@@ -5494,7 +5706,7 @@ function renderRadioList(items, cached = false) {
       ${imgTag(ch.stream_icon, "ch-icon-img", hue, abbr)}
       <div class="ch-info">
         <div class="ch-name">${ch.name}</div>
-        <div class="ch-now" style="color:var(--green);font-size:10px">♪ Radio</div>
+        <div class="ch-now" style="color:var(--green);font-size:11px">♪ Radio</div>
       </div>
       <div class="live-dot"></div>
     </div>`;
@@ -5523,12 +5735,7 @@ async function selectRadio(ch) {
   const idx = state.filtered.findIndex(c => c.stream_id === ch.stream_id);
   chItems[idx]?.classList.add("active");
 
-  $("inf-codec").textContent = "Audio-Only";
-  $("inf-audio").textContent = "AAC / MP3";
-  $("inf-proto").textContent = "Auto";
-  $("inf-profile").textContent = "–";
-  $("inf-mpv").textContent = "–";
-  $("inf-fmt").textContent = "–";
+  // Stream-Info wird durch onPlaying → refreshStreamInfo() gesetzt
 
   const url = state.client.liveUrl(ch.stream_id);
   state.lastPlayInfo = { url, title: ch.name };
@@ -5714,11 +5921,25 @@ function _refreshDebugLog() {
   if (!_logPausedState[panelKey]) container.scrollTop = container.scrollHeight;
 }
 
+function _refreshIpcLog() {
+  const container = $("panel-ipc-log-content");
+  if (!container) return;
+  let entries = _ipcLogBuffer;
+  const panelKey = "ipc-log";
+  if (_logFilterState[panelKey]?.trim()) {
+    const q = _logFilterState[panelKey].trim().toLowerCase();
+    entries = entries.filter(l => l.toLowerCase().includes(q));
+  }
+  container.innerHTML = entries.map(line => `<div>${_escapeHtml(line)}</div>`).join("");
+  if (!_logPausedState[panelKey]) container.scrollTop = container.scrollHeight;
+}
+
 function _refreshCurrentLogPanel() {
   if (state.activePanel === "log") _refreshMpvLog();
   else if (state.activePanel === "renderer-log") _refreshRendererLog();
   else if (state.activePanel === "epg-log") _refreshEpgLog();
   else if (state.activePanel === "api-log") _refreshApiLog();
+  else if (state.activePanel === "ipc-log") _refreshIpcLog();
   else if (state.activePanel === "debug-log") _refreshDebugLog();
 }
 
@@ -5744,6 +5965,10 @@ function clearLogsForPanel(panelKey) {
       _debugLogBuffer.length = 0;
       _refreshDebugLog();
       break;
+    case "ipc-log":
+      _ipcLogBuffer.length = 0;
+      _refreshIpcLog();
+      break;
   }
 }
 
@@ -5765,6 +5990,14 @@ function debugLog(msg) {
   _debugLogBuffer.push(line);
   if (_debugLogBuffer.length > 1000) _debugLogBuffer.shift();
   if (state.activePanel === "debug-log" && !_logPausedState["debug-log"]) _refreshDebugLog();
+}
+
+function ipcLog(direction, raw) {
+  // direction: "<" = empfangen (mpv → App), ">" = gesendet (App → mpv)
+  const line = `[${_ts()}] ${direction} ${raw.trimEnd()}`;
+  _ipcLogBuffer.push(line);
+  if (_ipcLogBuffer.length > 2000) _ipcLogBuffer.shift();
+  if (state.activePanel === "ipc-log" && !_logPausedState["ipc-log"]) _refreshIpcLog();
 }
 
 
@@ -5863,18 +6096,29 @@ function extractSampleRate(value) {
   return undefined;
 }
 
-async function refreshMpvVideoInfo() {
-  // OPTIMIERUNG: Laden nur EINMAL beim Play-Start (lazy-load)
-  // Resolution, FPS, Sample-Rate sind konstant während Playback
-  // Erspart: 360 API-Calls pro Stunde, 99.7% CPU-Overhead
+async function refreshStreamInfo() {
+  // Liest alle Stream-Infos in einem einzigen Aufruf über mpv-API
   try {
-    const [width, height, fps, audioParams, sampleRateValue] = await Promise.all([
-      api.getProperty("width"),
-      api.getProperty("height"),
-      api.getProperty("estimated-vf-fps"),
-      api.getProperty("audio-params"),
-      api.getProperty("audio-samplerate"),
+    const [videoCodec, audioCodec, hwdec, fileFormat, width, height, fps, sampleRate, trackList] = await Promise.all([
+      api.getProperty("video-codec").catch(() => null),
+      api.getProperty("audio-codec").catch(() => null),
+      api.getProperty("hwdec").catch(() => null),
+      api.getProperty("file-format").catch(() => null),
+      api.getProperty("width").catch(() => null),
+      api.getProperty("height").catch(() => null),
+      api.getProperty("estimated-vf-fps").catch(() => null),
+      api.getProperty("audio-samplerate").catch(() => null),
+      api.getProperty("track-list").catch(() => null),
     ]);
+    if (videoCodec) $("inf-codec").textContent = String(videoCodec).toUpperCase();
+    if (audioCodec) $("inf-audio").textContent = String(audioCodec).toUpperCase();
+    if (hwdec && hwdec !== "no") $("inf-gpu").textContent = hwdec;
+    // Containerformat: "matroska,webm" → "MKV", "mp4" → "MP4" etc.
+    if (fileFormat) {
+      const fmt = String(fileFormat).split(",")[0].trim().toLowerCase();
+      const fmtMap = { matroska: "MKV", mp4: "MP4", avi: "AVI", mov: "MOV", webm: "WebM", ogg: "OGG", hls: "HLS", mpegts: "TS", mpeg: "MPEG", flv: "FLV", wav: "WAV", aac: "AAC" };
+      $("inf-proto").textContent = fmtMap[fmt] || fmt.toUpperCase();
+    }
     if (Number.isFinite(width) && Number.isFinite(height)) {
       $("inf-profile").textContent = `${width}x${height}`;
     }
@@ -5882,12 +6126,17 @@ async function refreshMpvVideoInfo() {
     if (fpsValue !== undefined && !Number.isNaN(fpsValue) && fpsValue > 0) {
       $("inf-mpv").textContent = formatFrameRate(fpsValue);
     }
-    const sampleRate = extractSampleRate(sampleRateValue) ?? extractSampleRate(audioParams);
-    if (sampleRate !== undefined) {
-      $("inf-fmt").textContent = `${sampleRate} Hz`;
+    if (sampleRate) $("inf-fmt").textContent = `${sampleRate} Hz`;
+    // Audio-Tracks aus track-list → Tracks-Feld
+    if (Array.isArray(trackList)) {
+      const audioTracks = trackList.filter(t => t.type === "audio");
+      if (audioTracks.length > 0) {
+        const names = audioTracks.map((t, i) => t.lang || t.language || t.title || `Track ${i + 1}`).join(" / ");
+        $("inf-status").textContent = names;
+      }
     }
   } catch {
-    // ignore property errors - benötigte Infos sind optional
+    // ignore property errors - Infos sind optional
   }
 }
 
